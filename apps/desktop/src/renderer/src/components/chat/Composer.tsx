@@ -7,6 +7,7 @@ import { insertCommand, slashToken } from "../../lib/slashCommands";
 import { call, run } from "../../bridge";
 import { BorderedButton, cx, HoverButton, PrimaryButton, Spinner, WorkingIndicator } from "../controls";
 import { AgentControls } from "./AgentControls";
+import { BackgroundTasks } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
 import { ImageStrip } from "./Transcript";
 import styles from "./chat.module.css";
@@ -59,6 +60,7 @@ export function Composer({ threadID }: { threadID: string }) {
   return (
     <div className={styles.composerFrame}>
       <div className={styles.composer}>
+        <BackgroundTasks threadID={threadID} />
         <QueuedMessages threadID={threadID} />
         {data.draft?.code.map((attachment) => (
           <div key={attachment.id} className={cx(styles.draftChip, styles.codeChip)} title={attachmentPromptContext(attachment)}>

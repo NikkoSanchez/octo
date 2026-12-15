@@ -12,18 +12,59 @@ export interface HarnessCapabilities {
   toolQuestions: boolean;
   appAccess: boolean;
   urlElicitation: boolean;
+  /** Lists and stops the background work the CLI reports for a thread. */
+  backgroundTasks: boolean;
+  /** Reads what a background process wrote, as far as the CLI exposes it. */
+  backgroundOutput: boolean;
 }
 
 const NO_CAPABILITIES: HarnessCapabilities = {
   toolActivity: false, steering: false, textToolResults: false, structuredToolResults: false,
   toolInventory: false, forms: false, toolQuestions: false, appAccess: false, urlElicitation: false,
+  backgroundTasks: false, backgroundOutput: false,
 };
 
-export const CLAUDE_CAPABILITIES: HarnessCapabilities = { ...NO_CAPABILITIES, toolActivity: true, textToolResults: true, toolQuestions: true };
+export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
+  ...NO_CAPABILITIES, toolActivity: true, textToolResults: true, toolQuestions: true, backgroundTasks: true, backgroundOutput: true,
+};
 export const CODEX_CAPABILITIES: HarnessCapabilities = {
   ...NO_CAPABILITIES, steering: true, toolActivity: true, textToolResults: true, structuredToolResults: true,
-  forms: true, toolQuestions: true, appAccess: true,
+  forms: true, toolQuestions: true, appAccess: true, backgroundTasks: true, backgroundOutput: true,
 };
+
+/**
+ * Work the CLI keeps running beside or after a turn: a background shell, a monitor or a subagent.
+ * It belongs to the CLI process, so it is session-only and never persisted.
+ */
+export interface AgentBackgroundTask {
+  /** The provider's own task or process ID, unique within the thread. */
+  id: string;
+  kind: "shell" | "agent" | "monitor" | "workflow" | "other";
+  /** The command for a shell, otherwise the provider's description. */
+  title: string;
+  /** Working directory, the provider's latest status line or its final summary. */
+  detail?: string;
+  /** `exited` means the process is gone and the CLI reported no outcome. */
+  state: "running" | "completed" | "failed" | "stopped" | "exited";
+  startedAt?: number;
+  endedAt?: number;
+  pid?: number;
+  cpuPercent?: number;
+  memoryKB?: number;
+  canStop: boolean;
+  hasOutput: boolean;
+}
+
+export interface AgentBackgroundOutput {
+  /** Plain text; escape sequences are left as the process wrote them. */
+  text: string;
+  /** Size of everything the process wrote, when the provider reports it. */
+  totalBytes?: number;
+  /** True when `text` is only the end of a longer output. */
+  truncated: boolean;
+  /** What the text covers, in the provider's terms. */
+  source: string;
+}
 
 export interface AgentPermissionOption {
   mode: AgentPermissionMode;
@@ -72,6 +113,10 @@ export type AgentEvent =
   | { type: "interactionUnavailable"; text: string }
   | { type: "approval"; approval: AgentApproval }
   | { type: "approvalResolved"; id: string }
+  /** The thread's whole background set, replacing the previous one. `unavailable` explains a CLI that cannot list it. */
+  | { type: "backgroundTasks"; tasks: AgentBackgroundTask[]; unavailable?: string }
+  /** The CLI started a turn of its own (for example after background work finished); `text` says why. */
+  | { type: "continuation"; text: string }
   | { type: "finished" }
   | { type: "interrupted" }
   | { type: "failed"; text: string };
@@ -83,6 +128,18 @@ export interface AgentHarness {
   respond(id: string, response: AgentInteractionResponse): void;
   interrupt(): Promise<void>;
   shutdown(): void;
+  /** Asks the CLI for its current background set now; the answer arrives as a `backgroundTasks` event. */
+  refreshBackgroundTasks?(): void;
+  stopBackgroundTask?(id: string): Promise<void>;
+  stopAllBackgroundTasks?(): Promise<void>;
+  backgroundOutput?(id: string): Promise<AgentBackgroundOutput>;
+  /** Forgets background work that has ended. */
+  dismissEndedBackgroundTasks?(): void;
+}
+
+/** Live background work, which ending the CLI process would stop. */
+export function runningBackgroundTasks(tasks: readonly AgentBackgroundTask[] | undefined): AgentBackgroundTask[] {
+  return (tasks ?? []).filter((t) => t.state === "running");
 }
 
 /** Account limits, not a token count for this conversation. Never infer missing limits as zero. */

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Copy, MousePointerClick, Braces } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, MousePointerClick, Braces, SquareTerminal } from "lucide-react";
 import {
   annotationLabel, annotationPromptContext, attachmentLabel, chatTurns, durationLabel, groupSummary, turnBody, turnLiveStatus, turnUser, turnWorkLabel,
   type ChatMessage, type ChatTurn, type ImageAttachment,
@@ -102,6 +102,14 @@ function LiveStatus({ startedAt, status }: { startedAt?: number; status?: string
 }
 
 const MessageView = memo(function MessageView({ message: m, footer, current }: { message: ChatMessage; footer: boolean; current: boolean }) {
+  if (m.isBackgroundNotice) {
+    // The CLI began this turn itself; its reason reads as a status line, not as something the user wrote.
+    return (
+      <article id={`message-${m.id}`} className={cx(styles.message, current && styles.currentMatch)} aria-label="Agent continued on its own">
+        <div className={styles.backgroundNotice}><SquareTerminal size={13} /><Highlighted text={m.text} /></div>
+      </article>
+    );
+  }
   const user = m.role === "user";
   const date = m.completedAt ?? m.createdAt;
   return (

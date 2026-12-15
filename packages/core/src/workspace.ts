@@ -68,6 +68,11 @@ export interface ChatMessage {
   toolActivity?: ToolActivity;
   work?: TurnWork;
   isSteering?: boolean;
+  /**
+   * A turn the agent's CLI started by itself, for example to report background work that
+   * finished. The message holds the CLI's reason; it was not written or sent by the user.
+   */
+  isBackgroundNotice?: boolean;
 }
 
 export function makeMessage(role: MessageRole, text: string, extra: Partial<ChatMessage> = {}): ChatMessage {

@@ -1,5 +1,6 @@
 import { newID, type AgentPermissionMode, type AgentSettings, type ContextCompaction, type ImageAttachment, type ToolActivity } from "@octo/core";
 import { ProcessFailure } from "@octo/core/node";
+import { codexCommandText, decodeCodexBackgroundTerminals, OutputTail, type CodexBackgroundTerminal } from "./codexBackground";
 import { CodexExecutable, versionAtLeast } from "./codexExecutable";
 import { decodeCodexCommands, codexCommandInput, commandMentions } from "./commands";
 import { decodeCodexConversationUsage, decodeCodexModel, decodeCodexUsage } from "./codexDecoding";
@@ -7,11 +8,23 @@ import { CodexInteraction } from "./codexInteractions";
 import type { AgentInteractionResponse } from "./interaction";
 import { requestKey, RPCConnection, type JSONObject } from "./jsonLine";
 import { AgentToolDetails } from "./toolDetails";
-import type { AgentCommand, AgentEvent, AgentHarness, AgentModel, AgentPermissionOption, AgentUsage } from "./types";
+import type { AgentBackgroundOutput, AgentBackgroundTask, AgentCommand, AgentEvent, AgentHarness, AgentModel, AgentPermissionOption, AgentUsage } from "./types";
 
 const CLIENT_INFO = { name: "octo", title: "Octo", version: "0.1.0" };
 const isObject = (value: unknown): value is JSONObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+/** Ended terminals stay listed so their outcome and last output remain visible. */
+const ENDED_TERMINALS = 20;
+/** How often a running background terminal's figures (and whether it still runs) are refreshed. */
+const BACKGROUND_POLL_MS = 3_000;
+
+interface Terminal {
+  task: AgentBackgroundTask;
+  order: number;
+  /** Octo asked Codex to terminate it. */
+  stopping: boolean;
+}
 
 interface PendingInteraction {
   wireID: unknown;
@@ -54,6 +67,18 @@ export class CodexHarness implements AgentHarness {
   private seenRequests = new Set<string>();
   private tools = new Map<string, ToolActivity>();
   private readonly executableOverride: string | undefined;
+  // Background terminals: Codex keeps unified-exec processes running after their command item ends.
+  private terminals = new Map<string, Terminal>();
+  private terminalOrder = 0;
+  /** Command item ID → the process it ran in, from `commandExecution.processId`. */
+  private processItems = new Map<string, string>();
+  private outputs = new Map<string, OutputTail>();
+  private streamedOutput = new Set<string>();
+  private backgroundUnavailable: string | undefined;
+  private backgroundTimer: NodeJS.Timeout | undefined;
+  private backgroundRead: Promise<void> | undefined;
+  private backgroundReadAgain = false;
+  private publishedTasks = "";
 
   constructor(executable?: string) {
     this.executableOverride = executable;
@@ -61,6 +86,7 @@ export class CodexHarness implements AgentHarness {
     this.rpc.onRequest = (id, method, params) => this.serverRequest(id, method, params);
     this.rpc.onDisconnect = (detail) => {
       this.initialized = false;
+      this.endTerminals();
       this.invalidateRequests(); this.endTools(); this.acceptingRequests = false;
       if (this.busy) { this.busy = false; this.emit({ type: "failed", text: AgentToolDetails.text(detail) }); }
     };
@@ -120,6 +146,8 @@ export class CodexHarness implements AgentHarness {
       }
       if (!this.rpc.running) {
         this.connectionID = newID(); this.seenRequests.clear(); this.tools.clear();
+        // A new app-server owns no terminals; the previous one's ended with it.
+        this.endTerminals(); this.processItems.clear(); this.streamedOutput.clear(); this.backgroundUnavailable = undefined;
         const version = await CodexExecutable.version(executable).catch(() => "");
         this.requireActive(epoch);
         this.extendedInteractions = CodexHarness.supportsInteractionExtensions(version);
@@ -257,6 +285,7 @@ export class CodexHarness implements AgentHarness {
 
   private notification(method: string, p: JSONObject): void {
     if (this.closed) return;
+    this.observeCommand(method, p);
     if (method === "thread/tokenUsage/updated") {
       if (!this.threadID || !this.usageTurnID || p.threadId !== this.threadID || p.turnId !== this.usageTurnID) return;
       let usage;
@@ -313,6 +342,7 @@ export class CodexHarness implements AgentHarness {
         break;
       case "turn/completed": {
         this.invalidateRequests(); this.endTools(); this.acceptingRequests = false;
+        this.scheduleBackgroundRead(250);
         const completedTurnID = this.turnID;
         this.busy = false; this.turnID = undefined;
         const turn = isObject(p.turn) ? p.turn : {};
@@ -531,6 +561,8 @@ export class CodexHarness implements AgentHarness {
   shutdown(): void {
     if (this.closed) return;
     this.closed = true; this.acceptingRequests = false; this.usageTurnID = undefined;
+    if (this.backgroundTimer) clearTimeout(this.backgroundTimer);
+    this.backgroundTimer = undefined;
     this.invalidateRequests(true); this.endTools();
     const params = this.cleanupParameters(this.turnID, true);
     const pending = this.cleanupTask, rpc = this.rpc, activeThread = this.threadID, activeTurn = this.turnID, wasBusy = this.busy;
@@ -545,5 +577,189 @@ export class CodexHarness implements AgentHarness {
         rpc.close();
       })();
     } else rpc.close();
+  }
+
+  // MARK: Background terminals
+
+  /**
+   * Command output Codex reports, kept per process so a background terminal shows what Codex
+   * has read from it. Runs before the turn filters: these processes outlive their turn.
+   */
+  private observeCommand(method: string, p: JSONObject): void {
+    if (!this.threadID || p.threadId !== this.threadID) return;
+    if (method === "item/commandExecution/outputDelta") {
+      const itemID = str(p.itemId), delta = str(p.delta);
+      const processID = itemID !== undefined ? this.processItems.get(itemID) : undefined;
+      if (!itemID || processID === undefined || delta === undefined) return;
+      this.streamedOutput.add(itemID);
+      this.output(processID).append(delta);
+      return;
+    }
+    if (method !== "item/started" && method !== "item/completed") return;
+    const item = isObject(p.item) ? p.item : undefined;
+    const itemID = str(item?.id), processID = str(item?.processId);
+    if (item?.type !== "commandExecution" || !itemID || !processID) return;
+    this.processItems.set(itemID, processID);
+    if (method === "item/completed") {
+      if (!this.streamedOutput.has(itemID) && typeof item.aggregatedOutput === "string") this.output(processID).append(item.aggregatedOutput);
+      this.streamedOutput.delete(itemID); this.processItems.delete(itemID);
+    }
+    this.scheduleBackgroundRead(300);
+  }
+
+  private output(processID: string): OutputTail {
+    let tail = this.outputs.get(processID);
+    if (!tail) {
+      tail = new OutputTail();
+      this.outputs.set(processID, tail);
+      // Bounded: forget the oldest tails of processes that are no longer listed.
+      if (this.outputs.size > 64) {
+        for (const id of this.outputs.keys()) { if (this.terminals.get(id)?.task.state !== "running") { this.outputs.delete(id); break; } }
+      }
+    }
+    return tail;
+  }
+
+  private scheduleBackgroundRead(delay: number): void {
+    if (this.closed || this.backgroundUnavailable !== undefined || !this.threadID) return;
+    if (this.backgroundTimer) clearTimeout(this.backgroundTimer);
+    this.backgroundTimer = setTimeout(() => { this.backgroundTimer = undefined; void this.readBackground(); }, delay);
+    this.backgroundTimer.unref?.();
+  }
+
+  refreshBackgroundTasks(): void {
+    // An explicit refresh retries a list that failed before.
+    this.backgroundUnavailable = undefined;
+    void this.readBackground();
+  }
+
+  private readBackground(): Promise<void> {
+    if (this.backgroundRead) { this.backgroundReadAgain = true; return this.backgroundRead; }
+    const threadID = this.threadID, connection = this.connectionID;
+    if (this.closed || !this.rpc.running || !this.initialized || !threadID) { this.publishTasks(); return Promise.resolve(); }
+    if (!this.extendedInteractions) {
+      this.backgroundUnavailable = "Background terminals require Codex CLI 0.158 or newer (its experimental app-server API).";
+      this.publishTasks();
+      return Promise.resolve();
+    }
+    this.backgroundRead = (async () => {
+      try {
+        const listed: CodexBackgroundTerminal[] = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 5; page++) {
+          const params: JSONObject = { threadId: threadID, limit: 50 };
+          if (cursor !== undefined) params.cursor = cursor;
+          const decoded = decodeCodexBackgroundTerminals(await this.rpc.request("thread/backgroundTerminals/list", params, 10_000));
+          listed.push(...decoded.terminals);
+          cursor = decoded.nextCursor;
+          if (cursor === undefined) break;
+        }
+        if (this.connectionID === connection && this.threadID === threadID) this.applyTerminals(listed);
+      } catch (error) {
+        if (this.connectionID === connection && !this.closed) {
+          this.backgroundUnavailable = `Codex could not list background terminals: ${AgentToolDetails.text((error as Error).message, 300)}`;
+        }
+      } finally {
+        this.backgroundRead = undefined;
+        this.publishTasks();
+        if (this.backgroundReadAgain) { this.backgroundReadAgain = false; void this.readBackground(); }
+        else if ([...this.terminals.values()].some((t) => t.task.state === "running")) this.scheduleBackgroundRead(BACKGROUND_POLL_MS);
+      }
+    })();
+    return this.backgroundRead;
+  }
+
+  private applyTerminals(listed: CodexBackgroundTerminal[]): void {
+    const now = Date.now(), seen = new Set<string>();
+    for (const terminal of listed) {
+      seen.add(terminal.processId);
+      const previous = this.terminals.get(terminal.processId);
+      const running = previous?.task.state === "running" ? previous : undefined;
+      const task: AgentBackgroundTask = {
+        id: terminal.processId, kind: "shell", title: codexCommandText(terminal.command),
+        detail: terminal.cwd ? AgentToolDetails.text(terminal.cwd, 1_000) : undefined, state: "running",
+        startedAt: running?.task.startedAt ?? now, pid: terminal.pid, cpuPercent: terminal.cpuPercent, memoryKB: terminal.memoryKB,
+        canStop: true, hasOutput: true,
+      };
+      this.terminals.set(terminal.processId, { task, order: running?.order ?? this.terminalOrder++, stopping: running?.stopping ?? false });
+    }
+    for (const [id, terminal] of this.terminals) {
+      if (seen.has(id) || terminal.task.state !== "running") continue;
+      terminal.task = { ...terminal.task, state: terminal.stopping ? "stopped" : "exited", endedAt: now, cpuPercent: undefined, memoryKB: undefined };
+    }
+    this.trimTerminals();
+  }
+
+  private trimTerminals(): void {
+    const ended = [...this.terminals.values()].filter((t) => t.task.state !== "running").sort((a, b) => b.order - a.order);
+    for (const terminal of ended.slice(ENDED_TERMINALS)) { this.terminals.delete(terminal.task.id); this.outputs.delete(terminal.task.id); }
+  }
+
+  /** The app-server process ended, and its terminals with it. */
+  private endTerminals(): void {
+    if (this.backgroundTimer) clearTimeout(this.backgroundTimer);
+    this.backgroundTimer = undefined;
+    const now = Date.now();
+    for (const terminal of this.terminals.values()) {
+      if (terminal.task.state === "running") terminal.task = { ...terminal.task, state: terminal.stopping ? "stopped" : "exited", endedAt: now, cpuPercent: undefined, memoryKB: undefined };
+    }
+    this.publishTasks();
+  }
+
+  private publishTasks(): void {
+    const live = this.rpc.running && !this.closed;
+    const tasks = [...this.terminals.values()]
+      .sort((a, b) => (a.task.state === "running") === (b.task.state === "running") ? b.order - a.order : a.task.state === "running" ? -1 : 1)
+      .map((t) => ({ ...t.task, canStop: live && t.task.state === "running" && !t.stopping, hasOutput: this.outputs.has(t.task.id) || (live && t.task.state === "running") }));
+    const event: AgentEvent = { type: "backgroundTasks", tasks, ...(this.backgroundUnavailable !== undefined ? { unavailable: this.backgroundUnavailable } : {}) };
+    const key = JSON.stringify(event);
+    if (key === this.publishedTasks) return;
+    this.publishedTasks = key;
+    this.emit(event);
+  }
+
+  async stopBackgroundTask(id: string): Promise<void> {
+    const threadID = this.threadID, terminal = this.terminals.get(id);
+    if (!threadID || !terminal || terminal.task.state !== "running" || !this.rpc.running) throw new ProcessFailure("exited", "This background terminal is no longer running.");
+    terminal.stopping = true;
+    this.publishTasks();
+    try {
+      await this.rpc.request("thread/backgroundTerminals/terminate", { threadId: threadID, processId: id }, 10_000);
+    } catch (error) {
+      terminal.stopping = false;
+      this.publishTasks();
+      throw error;
+    }
+    await this.readBackground();
+  }
+
+  async stopAllBackgroundTasks(): Promise<void> {
+    const threadID = this.threadID;
+    const running = [...this.terminals.values()].filter((t) => t.task.state === "running");
+    if (!threadID || !this.rpc.running || running.length === 0) throw new ProcessFailure("exited", "No background terminals are running.");
+    for (const terminal of running) terminal.stopping = true;
+    this.publishTasks();
+    try {
+      await this.rpc.request("thread/backgroundTerminals/clean", { threadId: threadID }, 10_000);
+    } catch (error) {
+      for (const terminal of running) terminal.stopping = false;
+      this.publishTasks();
+      throw error;
+    }
+    await this.readBackground();
+  }
+
+  async backgroundOutput(id: string): Promise<AgentBackgroundOutput> {
+    if (!this.terminals.has(id)) throw new ProcessFailure("exited", "This background terminal is no longer listed.");
+    const tail = this.outputs.get(id);
+    return {
+      text: tail?.text ?? "", totalBytes: tail?.bytes, truncated: tail?.truncated ?? false,
+      source: "Output Codex has read from this terminal. Codex reads a background terminal when the agent checks on it, so recent output may not appear yet.",
+    };
+  }
+
+  dismissEndedBackgroundTasks(): void {
+    for (const [id, terminal] of [...this.terminals]) if (terminal.task.state !== "running") { this.terminals.delete(id); this.outputs.delete(id); }
+    this.publishTasks();
   }
 }

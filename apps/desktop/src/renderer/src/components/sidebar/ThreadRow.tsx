@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Folder, Pin } from "lucide-react";
+import { Folder, Pin, SquareTerminal } from "lucide-react";
 import { harnessTitle } from "@octo/core";
 import { sidebarAge, sidebarTimestamp, type SidebarThread } from "../../lib/sidebar";
 import { contextMenu, type MenuSpec } from "../../lib/menu";
@@ -84,6 +84,11 @@ export const ThreadRow = memo(function ThreadRow({ thread, selected, highlighted
           </span>
           <span className={styles.preview}>
             {thread.running && <TypingIndicator />}
+            {thread.background > 0 && (
+              <span className={styles.backgroundBadge} title={`${thread.background} background task${thread.background === 1 ? "" : "s"} running`}>
+                <SquareTerminal size={11} />{thread.background}
+              </span>
+            )}
             <span className={styles.previewText}>{showsProjectName ? <><b>{thread.projectName}</b> · {line}</> : line}</span>
           </span>
         </span>

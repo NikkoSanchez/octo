@@ -10,6 +10,7 @@ export const SERVICE_ACTIONS = {
     "removeQueued", "resumeQueue", "steerQueued", "stop", "answer", "respond", "chooseCodexExecutable", "setCodexExecutable",
     "refreshCodexVersion", "refreshClaudeAuth", "claudeSetupClosed", "setTheme", "setOpenTarget", "refreshDescriptors",
     "updatePanelTabsAction", "automaticCommitModels", "openTerminal",
+    "refreshBackgroundTasks", "stopBackgroundTask", "stopAllBackgroundTasks", "backgroundOutput", "dismissEndedBackgroundTasks",
   ],
   review: [
     "refresh", "snapshot", "snapshots", "fileSnapshot", "filePaths", "stage", "unstage", "discard", "applyHunk", "commit", "push", "pull",

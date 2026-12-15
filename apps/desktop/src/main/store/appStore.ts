@@ -1,8 +1,8 @@
 import {
   CodexExecutable, CodexHarness, HarnessRegistry, automaticCommitModels, generateCommitMessage as defaultCommitGenerator,
   generateTitle as defaultTitleGenerator, mergeUsage, modelSupportsImages, ThreadTitles, TITLE_CONFIGURATIONS, ClaudeCLI,
-  commitModelStorageValue, parseCommitModel,
-  type AgentEvent, type AgentHarness, type AgentInteractionResponse, type AgentModel, type CommitMessageModel, type HarnessDescriptor,
+  commitModelStorageValue, parseCommitModel, runningBackgroundTasks,
+  type AgentBackgroundOutput, type AgentEvent, type AgentHarness, type AgentInteractionResponse, type AgentModel, type CommitMessageModel, type HarnessDescriptor,
 } from "@octo/agents";
 import {
   annotationPromptContext, attachmentPromptContext, chatsProject, createPanelTabs, harnessTitle, isAppTheme, makeMessage, makeProject,
@@ -124,6 +124,7 @@ export class AppStore {
       codexExecutablePath: this.preferences.get("codexExecutablePath"), codexVersion: "Checking version…",
       descriptors: [], commitMessageModel: parseCommitModel(this.preferences.get("commitMessageModel") ?? ""),
       running: [], stopping: [], queued: {}, steering: {}, queueErrors: {}, pausedQueues: [], approvals: {}, interactions: {},
+      backgroundTasks: {}, backgroundNotices: {},
       drafts: {}, importingImages: [], modelCatalogs: {}, modelErrors: {}, loadingModels: [], commandCatalogs: {}, commandErrors: {},
       loadingCommands: [], checkingClaudeAuth: false, usageSnapshots: {}, usageErrors: {}, loadingUsage: [],
       openTarget: savedTarget(this.preferences.get("openTarget")),
@@ -279,8 +280,11 @@ export class AppStore {
   supportsModels(id: HarnessID): boolean { return this.descriptor(id)?.supportsModels === true; }
 
   private get codexIsRunning(): boolean {
-    return this.archive.projects.some((p) => p.threads.some((t) => t.harness === "codex" && this.isRunning(t.id)));
+    return this.archive.projects.some((p) => p.threads.some((t) => t.harness === "codex" && (this.isRunning(t.id) || this.hasBackgroundWork(t.id))));
   }
+
+  /** Background work runs inside the thread's CLI process; shutting its harness down would end it. */
+  hasBackgroundWork(id: string): boolean { return runningBackgroundTasks(this.s.backgroundTasks[id]).length > 0; }
 
   async chooseCodexExecutable(): Promise<void> {
     const executable = this.codexExecutable;
@@ -289,7 +293,7 @@ export class AppStore {
   }
 
   setCodexExecutable(path: string | undefined): void {
-    if (this.codexIsRunning) { this.setError("Stop running Codex turns before changing its executable."); return; }
+    if (this.codexIsRunning) { this.setError("Stop running Codex turns and background terminals before changing its executable."); return; }
     if (path !== undefined && !CodexExecutable.executableAt(path)) { this.setError("Choose an executable file using an absolute path."); return; }
     // Idle connections must be recreated with the same binary used by discovery.
     for (const project of this.archive.projects) for (const thread of project.threads) {
@@ -521,12 +525,14 @@ export class AppStore {
 
   deleteThread(id: string, projectID: string): void {
     if (this.isRunning(id)) { this.setError("Stop the running agent before deleting this thread."); return; }
+    if (this.hasBackgroundWork(id)) { this.setError("Stop this thread's background tasks before deleting it."); return; }
     this.cancelTitle(id);
     this.harnesses.get(id)?.shutdown();
     this.harnesses.delete(id);
     this.readyDrafts.delete(id);
     this.state.update((d) => {
       delete d.queued[id]; toggleIn(d.pausedQueues, id, false); delete d.drafts[id]; delete d.approvals[id]; delete d.interactions[id];
+      delete d.backgroundTasks[id]; delete d.backgroundNotices[id];
       removeArchiveThread(d.archive as WorkspaceArchive, id, projectID);
     });
     this.saveSoon();
@@ -535,8 +541,8 @@ export class AppStore {
   removeProject(id: string): void {
     const project = this.archive.projects.find((p) => p.id === id && !p.isChatCollection);
     if (!project) return;
-    if (project.threads.some((t) => this.isRunning(t.id)) || this.hooks.terminalTabCount(id) > 0) {
-      this.setError("Stop this project's agents and close its terminal tabs before removing it."); return;
+    if (project.threads.some((t) => this.isRunning(t.id) || this.hasBackgroundWork(t.id)) || this.hooks.terminalTabCount(id) > 0) {
+      this.setError("Stop this project's agents and background tasks, and close its terminal tabs, before removing it."); return;
     }
     for (const thread of project.threads) this.deleteThread(thread.id, id);
     this.state.update((d) => { removeArchiveProject(d.archive as WorkspaceArchive, id); });
@@ -1203,8 +1209,51 @@ export class AppStore {
         this.approvalResponders.delete(event.id);
         this.state.update((d) => { if (d.approvals[threadID]) d.approvals[threadID] = d.approvals[threadID].filter((a) => a.id !== event.id); });
         break;
+      case "backgroundTasks":
+        this.state.update((d) => {
+          if (event.tasks.length === 0) delete d.backgroundTasks[threadID]; else d.backgroundTasks[threadID] = event.tasks as never;
+          if (event.unavailable !== undefined) d.backgroundNotices[threadID] = event.unavailable; else delete d.backgroundNotices[threadID];
+        });
+        break;
+      case "continuation":
+        // The CLI began a turn of its own; it opens with the CLI's reason, never as a message from the user.
+        if (this.isRunning(threadID) || this.shuttingDown) return;
+        this.mutate(threadID, (t) => { t.messages.push(makeMessage("user", event.text, { isBackgroundNotice: true }) as Draft<ChatMessage>); });
+        this.beginWork(threadID);
+        break;
     }
   }
+
+  // MARK: Background work
+
+  private backgroundHarness(threadID: string): AgentHarness {
+    const harness = this.harnesses.get(threadID);
+    if (!harness) throw new ProcessFailure("exited", "This chat has no running agent process, so it has no background work.");
+    return harness;
+  }
+
+  refreshBackgroundTasks(threadID: string): void { this.harnesses.get(threadID)?.refreshBackgroundTasks?.(); }
+
+  async stopBackgroundTask(threadID: string, taskID: string): Promise<void> {
+    const harness = this.backgroundHarness(threadID);
+    if (!harness.stopBackgroundTask) throw new ProcessFailure("exited", "This provider cannot stop background work.");
+    await harness.stopBackgroundTask(taskID);
+  }
+
+  async stopAllBackgroundTasks(threadID: string): Promise<void> {
+    const harness = this.backgroundHarness(threadID);
+    if (!harness.stopAllBackgroundTasks) throw new ProcessFailure("exited", "This provider cannot stop background work.");
+    await harness.stopAllBackgroundTasks();
+  }
+
+  /** Read on demand, outside published state: output is polled while shown and can be large. */
+  backgroundOutput(threadID: string, taskID: string): Promise<AgentBackgroundOutput> {
+    const harness = this.backgroundHarness(threadID);
+    if (!harness.backgroundOutput) throw new ProcessFailure("exited", "This provider does not report background output.");
+    return harness.backgroundOutput(taskID);
+  }
+
+  dismissEndedBackgroundTasks(threadID: string): void { this.harnesses.get(threadID)?.dismissEndedBackgroundTasks?.(); }
 
   private endTurn(threadID: string): void {
     const approvals = this.s.approvals[threadID] ?? [];
@@ -1253,7 +1302,7 @@ export class AppStore {
     for (const harness of this.harnesses.values()) harness.shutdown();
     await this.saveNow();
     await this.preferences.flush();
-    this.state.update((d) => { d.interactions = {}; d.approvals = {}; });
+    this.state.update((d) => { d.interactions = {}; d.approvals = {}; d.backgroundTasks = {}; d.backgroundNotices = {}; });
   }
 }
 

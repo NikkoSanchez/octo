@@ -11,14 +11,14 @@ export const HarnessRegistry = {
     return [
       {
         id: "codex", executable: codexExecutable ?? CodexExecutable.resolve(), supportsApprovals: true,
-        detail: "App-server · tool activity, bounded forms and app-access decisions; experimental questions require CLI 0.158+. Inventory and URL/device verification are unavailable.",
+        detail: "App-server · tool activity, bounded forms and app-access decisions; experimental questions and background terminals require CLI 0.158+. Background output is what Codex has read from each terminal. Inventory and URL/device verification are unavailable.",
         permissionOptions: CodexHarness.permissionOptions, defaultPermissionMode: "ask", supportsModels: true, supportsImages: true,
         supportsUsageLimits: true, supportsUsageRefresh: true, supportsConversationUsage: true, supportsCompactionStatus: true,
         capabilities: CODEX_CAPABILITIES,
       },
       {
         id: "claude", executable: findExecutable("claude"), supportsApprovals: true,
-        detail: "CLI SDK stream · models, effort, images, tool activity, approvals and single-choice questions. Sign in with claude auth login. Account limits and context usage update after responses; active steering is unavailable.",
+        detail: "CLI SDK stream · models, effort, images, tool activity, approvals, single-choice questions and background tasks (list, output, stop; Claude's own follow-up turns). Sign in with claude auth login. Account limits and context usage update after responses; active steering is unavailable.",
         permissionOptions: ClaudeHarness.permissionOptions, defaultPermissionMode: "autoReview", supportsModels: true, supportsImages: true,
         supportsUsageLimits: true, supportsUsageRefresh: false, supportsConversationUsage: true, supportsCompactionStatus: true,
         capabilities: CLAUDE_CAPABILITIES,

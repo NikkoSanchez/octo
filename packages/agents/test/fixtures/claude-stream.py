@@ -26,6 +26,16 @@ models = [dict(value='default', displayName='Default', supportsEffort=True, supp
           dict(value='sonnet', displayName='Sonnet', supportsEffort=True, supportedEffortLevels=['low','high']),
           dict(value='haiku', displayName='Haiku')]
 mode = None
+user_uuid = None
+# Background task frames as Claude Code 2.1.281–2.1.346 emits them (system task_* events, level signal).
+def background_started():
+    emit(dict(type='assistant', session_id='fixture-session', message=dict(id='bg-tool', content=[dict(type='tool_use', id='toolu_bg', name='Bash', input=dict(command='npm run dev', run_in_background=True))])))
+    emit(dict(type='system', subtype='background_tasks_changed', session_id='fixture-session', tasks=[dict(task_id='bfix', task_type='local_bash', description='Dev server')]))
+    emit(dict(type='system', subtype='task_started', session_id='fixture-session', task_id='bfix', tool_use_id='toolu_bg', description='Dev server', is_backgrounded=True, task_type='local_bash'))
+    emit(dict(type='system', subtype='task_started', session_id='fixture-session', task_id='ambient', description='Watcher', is_backgrounded=True, task_type='local_bash', ambient=True))
+    emit(dict(type='user', session_id='fixture-session', message=dict(content=[dict(type='tool_result', tool_use_id='toolu_bg', content='Command running in background with ID: bfix')])))
+def answered(**extra):
+    emit(dict(type='result', session_id='fixture-session', is_error=False, user_message_uuids=[user_uuid], **extra))
 # Claude Code 2.1.302 get_context_usage reply; empty (no apiUsage) until a mode reports a response.
 context = {}
 for line in sys.stdin:
@@ -34,12 +44,35 @@ for line in sys.stdin:
     if obj['type'] == 'control_request' and obj['request'].get('subtype') == 'get_context_usage':
         emit(dict(type='control_response', response=dict(subtype='success', request_id=obj['request_id'], response=context)))
         continue
+    if obj['type'] == 'control_request' and obj['request'].get('subtype') == 'get_task_output':
+        assert obj['request']['task_id'] == 'bfix'
+        emit(dict(type='control_response', response=dict(subtype='success', request_id=obj['request_id'], response=dict(output='listening on :3000\n', total_bytes=19, truncated=False))))
+        continue
+    if obj['type'] == 'control_request' and obj['request'].get('subtype') == 'stop_task':
+        assert obj['request']['task_id'] == 'bfix'
+        emit(dict(type='control_response', response=dict(subtype='success', request_id=obj['request_id'], response={})))
+        emit(dict(type='system', subtype='background_tasks_changed', session_id='fixture-session', tasks=[]))
+        emit(dict(type='system', subtype='task_updated', session_id='fixture-session', task_id='bfix', patch=dict(status='killed', end_time=1790000000000)))
+        emit(dict(type='system', subtype='task_notification', session_id='fixture-session', task_id='bfix', tool_use_id='toolu_bg', status='stopped', output_file='/tmp/bfix.output', summary='Background command "Dev server" was stopped'))
+        # Claude reports the outcome to the model in a turn of its own.
+        emit(dict(type='system', subtype='init', session_id='fixture-session', permissionMode=reported_mode))
+        emit(dict(type='assistant', session_id='fixture-session', parent_tool_use_id='toolu_agent', message=dict(id='sub', content=[dict(type='text', text='Subagent')])))
+        emit(dict(type='assistant', session_id='fixture-session', message=dict(id='wake', content=[dict(type='text', text='The dev server stopped.')])))
+        emit(dict(type='result', session_id='fixture-session', is_error=False, origin=dict(kind='task-notification')))
+        continue
+    if obj['type'] == 'control_request' and obj['request'].get('subtype') == 'interrupt':
+        emit(dict(type='control_response', response=dict(subtype='success', request_id=obj['request_id'], response={})))
+        # The stopped turn's tail; the host must not read it as a new turn.
+        emit(dict(type='stream_event', session_id='fixture-session', event=dict(type='content_block_delta', index=0, delta=dict(type='text_delta', text='Stale'))))
+        emit(dict(type='result', session_id='fixture-session', is_error=True, subtype='error_during_execution', user_message_uuids=[user_uuid]))
+        continue
     if obj['type'] == 'control_request':
         emit(dict(type='control_response', response=dict(subtype='success', request_id=obj['request_id'], response=dict(models=models, commands=[dict(name='fixture-review', description='Review fixture files', argumentHint='[path]')], current_permission_mode=reported_mode))))
         continue
     if obj['type'] == 'user':
         content = obj['message']['content']
         mode = next((b['text'] for b in content if b['type'] == 'text'), 'image')
+        user_uuid = obj.get('uuid')
         if any(b['type'] == 'image' for b in content):
             assert base64.b64decode(content[-1]['source']['data']) == b'fixture-image'
         emit(dict(type='system', subtype='init', session_id='fixture-session', permissionMode=config.get('runtime_mode', reported_mode)))
@@ -69,6 +102,26 @@ for line in sys.stdin:
                 emit(dict(type='system', subtype='status', session_id='fixture-session', status=None, compact_result='failed', compact_error='fixture'))
                 emit(dict(type='system', subtype='status', session_id='fixture-session', status=None, compact_result='success'))
             emit(dict(type='result', session_id='fixture-session', is_error=False))
+            continue
+        if mode == 'background':
+            background_started()
+            emit(dict(type='assistant', session_id='fixture-session', message=dict(id='bg-text', content=[dict(type='text', text='Started')])))
+            answered()
+            continue
+        if mode == 'again':
+            emit(dict(type='assistant', session_id='fixture-session', message=dict(id='again', content=[dict(type='text', text='Again')])))
+            answered()
+            continue
+        if mode == 'wake-first':
+            # A report turn that was already queued runs before this send's own turn.
+            emit(dict(type='assistant', session_id='fixture-session', message=dict(id='wake-first', content=[dict(type='text', text='Reported')])))
+            emit(dict(type='result', session_id='fixture-session', is_error=False, origin=dict(kind='task-notification')))
+            emit(dict(type='assistant', session_id='fixture-session', message=dict(id='reply', content=[dict(type='text', text='Reply')])))
+            answered()
+            continue
+        if mode == 'background-hold':
+            background_started()
+            request('approval', 'Bash', dict(command='echo fixture'))
             continue
         if mode == 'disconnect': sys.exit(0)
         if mode == 'error':

@@ -161,4 +161,12 @@ describe("Review", () => {
     delete encoded.images;
     expect(decodeMessage(encoded).images).toEqual([]);
   });
+
+  it("round-trips a turn the agent started by itself", () => {
+    const notice = makeMessage("user", "Background command \"Dev server\" completed", { isBackgroundNotice: true, work: { startedAt: Date.now() } });
+    expect(decodeMessage(roundTrip(encodeMessage(notice)))).toEqual(notice);
+    const plain = roundTrip(encodeMessage(makeMessage("user", "Hi")));
+    expect("isBackgroundNotice" in plain).toBe(false);
+    expect(decodeMessage(plain).isBackgroundNotice).toBeUndefined();
+  });
 });

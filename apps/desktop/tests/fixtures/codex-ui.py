@@ -14,6 +14,8 @@ if 'exec' in sys.argv:
 owner = str(uuid.uuid4())
 turn = 0
 active = None
+# Background terminals as app-server v2 lists them; nothing is actually started.
+terminals = {}
 lock = threading.Lock()
 def emit(value):
     with lock:
@@ -48,6 +50,15 @@ for line in sys.stdin:
             for index, command in enumerate(('cat example.ts', 'git diff --stat')):
                 notify('item/started', threadId=owner, turnId=active, item=dict(id='command-%s-%d' % (active, index), type='commandExecution', command=command, status='inProgress'))
             finish('The greeting is **correct**:\n\n- It says `hello`\n- The file is staged nowhere yet\n\n```ts\nconst greeting = "hello";\n```')
+        elif text == 'server':
+            item = dict(id='server-'+active, type='commandExecution', command="/bin/zsh -lc 'npm run dev'", cwd=p['cwd'], processId='bg-1',
+                        source='unifiedExecStartup', status='inProgress', commandActions=[])
+            notify('item/started', threadId=owner, turnId=active, item=item)
+            notify('item/commandExecution/outputDelta', threadId=owner, turnId=active, itemId=item['id'], delta='Server listening on :3000\n')
+            item.update(status='completed', aggregatedOutput='Server listening on :3000\n')
+            notify('item/completed', threadId=owner, turnId=active, item=item)
+            terminals['bg-1'] = dict(processId='bg-1', itemId=item['id'], command=item['command'], cwd=p['cwd'], osPid=4242, cpuPercent=0.4, rssKb=51200)
+            finish('The dev server is running in the background.')
         elif text == 'question':
             emit(dict(id='question-'+active, method='item/tool/requestUserInput', params=dict(threadId=owner, turnId=active, itemId='question', questions=[dict(id='direction', header='Direction', question='Which direction?', isOther=True, options=[dict(label='North', description='Go north.'), dict(label='South', description='Go south.')])], isBlocking=True)))
         elif text == 'approval':
@@ -57,6 +68,12 @@ for line in sys.stdin:
         assert p['expectedTurnId'] == active
         emit(dict(id=obj['id'], result=dict(turnId=active)))
         notify('item/agentMessage/delta', threadId=owner, turnId=active, itemId='answer-'+active, delta='\nAdditional output while you are reading.')
+    elif method == 'thread/backgroundTerminals/list':
+        emit(dict(id=obj['id'], result=dict(data=list(terminals.values()), nextCursor=None)))
+    elif method == 'thread/backgroundTerminals/terminate':
+        emit(dict(id=obj['id'], result=dict(terminated=terminals.pop(p['processId'], None) is not None)))
+    elif method == 'thread/backgroundTerminals/clean':
+        terminals.clear(); emit(dict(id=obj['id'], result={}))
     elif method == 'turn/interrupt':
         emit(dict(id=obj['id'], result={}))
         if active:

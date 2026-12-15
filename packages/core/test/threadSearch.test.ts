@@ -47,6 +47,8 @@ describe("ThreadPreview", () => {
     thread.messages.push(makeMessage("assistant", "Done. **Tabs** persist per project."));
     thread.messages.push(makeMessage("activity", "Edited 4 files"));
     expect(ThreadPreview.text(thread)).toBe("Done. Tabs persist per project.");
+    thread.messages = [makeMessage("user", "Background command finished", { isBackgroundNotice: true })];
+    expect(ThreadPreview.text(thread)).toBe("Background command finished");
   });
 });
 

@@ -14,6 +14,8 @@ export interface SidebarThread {
   pinned: boolean;
   unread: boolean;
   running: boolean;
+  /** Background tasks still running in the thread's CLI process. */
+  background: number;
   /** Last activity, for the row's timestamp. */
   activityAt: number;
   /** Messages' last-message line; undefined while working, when typing dots show instead. */
@@ -32,7 +34,7 @@ export interface SidebarProject {
   /** Threads beyond the list's limit. The selected and running threads always stay listed. */
   hidden: number;
   limit: number;
-  /** Removing a project waits for its agents and terminal tabs. */
+  /** Removing a project waits for its agents, their background tasks and its terminal tabs. */
   busy: boolean;
 }
 
@@ -55,11 +57,12 @@ function preview(thread: WorkspaceThread): string | undefined {
   return previews.get(thread);
 }
 
-function row(thread: WorkspaceThread, project: WorkspaceProject, running: Set<string>): SidebarThread {
+function row(thread: WorkspaceThread, project: WorkspaceProject, running: Set<string>, background: Map<string, number>): SidebarThread {
   const working = running.has(thread.id);
   return {
     id: thread.id, projectID: project.id, projectName: project.isChatCollection ? "Chats" : project.name,
     title: thread.title, harness: thread.harness, pinned: thread.isPinned, unread: hasUnreadCompletion(thread), running: working,
+    background: background.get(thread.id) ?? 0,
     // Streamed text never reaches the sidebar: a working thread shows typing dots.
     activityAt: threadActivityAt(thread), preview: working ? undefined : preview(thread), hasMessages: thread.messages.length > 0,
   };
@@ -74,14 +77,15 @@ export function threadWindow<T extends { id: string; running: boolean }>(threads
 
 export function sidebarPresentation(state: AppState, limits: Record<string, number>, terminalShowing: boolean, terminalTabs: Record<string, number>): SidebarPresentation {
   const archive = state.archive, running = new Set(state.running);
+  const background = new Map(Object.entries(state.backgroundTasks ?? {}).map(([id, tasks]) => [id, tasks.filter((t) => t.state === "running").length]));
   const selected = terminalShowing ? undefined : archive.selectedThreadID;
   const project = (p: WorkspaceProject): SidebarProject => {
     const limit = limits[p.id] ?? SIDEBAR_THREAD_INITIAL;
-    const window = threadWindow(orderedThreads(p).map((t) => row(t, p, running)), limit, selected);
+    const window = threadWindow(orderedThreads(p).map((t) => row(t, p, running, background)), limit, selected);
     return {
       id: p.id, name: p.name, root: p.rootPath, pinned: p.isPinned, collapsed: p.isCollapsed,
       unread: p.threads.filter(hasUnreadCompletion).length, threads: window.threads, hidden: window.hidden, limit,
-      busy: p.threads.some((t) => running.has(t.id)) || (terminalTabs[p.id] ?? 0) > 0,
+      busy: p.threads.some((t) => running.has(t.id) || (background.get(t.id) ?? 0) > 0) || (terminalTabs[p.id] ?? 0) > 0,
     };
   };
   const chats = chatsProject(archive);
@@ -90,8 +94,8 @@ export function sidebarPresentation(state: AppState, limits: Record<string, numb
     chats: chats && project(chats),
     projects: projects.map(project),
     // Pinned threads also stay in their project; the strip is a shortcut, as pinned conversations are in Messages.
-    pinned: [...(chats ? [chats] : []), ...projects].flatMap((p) => orderedThreads(p).filter((t) => t.isPinned).map((t) => row(t, p, running))),
-    recent: recentThreads(archive).map(({ project: p, thread }) => row(thread, p, running)),
+    pinned: [...(chats ? [chats] : []), ...projects].flatMap((p) => orderedThreads(p).filter((t) => t.isPinned).map((t) => row(t, p, running, background))),
+    recent: recentThreads(archive).map(({ project: p, thread }) => row(thread, p, running, background)),
     selectedProject: archive.selectedProjectID,
     selectedThread: archive.selectedThreadID,
     projectsCollapsed: archive.projectsSectionCollapsed === true,

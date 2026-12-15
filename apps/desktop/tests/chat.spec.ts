@@ -127,3 +127,28 @@ test("work between replies collapses into one disclosure and the finished turn s
     await expect(transcript).toContainText(/Worked for \d+s/);
   } finally { await close(); }
 });
+
+test("background terminals are listed with their output and stop through the CLI", async () => {
+  const { page, close } = await launchFixture();
+  const errors: string[] = []; page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    await editor.fill("server"); await editor.press("Enter");
+    await expect(page.getByTestId("transcript")).toContainText("The dev server is running in the background.");
+    const toggle = page.getByRole("button", { name: /Background\s*1 running/ });
+    await expect(toggle).toBeVisible();
+    await expect(page.getByTestId("sidebar").getByTitle("1 background task running").first()).toBeVisible();
+    await toggle.click();
+    await expect(page.getByText("npm run dev", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Running · .*PID 4242 · 0\.4% CPU · 50\.0 MB/)).toBeVisible();
+    await page.getByRole("button", { name: "Output", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Task output" }).or(page.getByLabel("Task output"))).toContainText("Server listening on :3000");
+    await page.screenshot({ path: test.info().outputPath("background.png") });
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Background\s*Nothing running · 1 ended/ })).toBeVisible();
+    await expect(page.getByText(/^Stopped · /)).toBeVisible();
+    await page.getByRole("button", { name: "Clear ended", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Background/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

@@ -12,6 +12,8 @@ Octo is the interaction layer. Each CLI owns configuration, discovery, connectio
 | Computer Use app-access decisions | Validated forms; exact choices and explicit submission | Unavailable |
 | Tool questions | CLI 0.158+ experimental opt-in; choices and text | Single-choice AskUserQuestion with free text; multi-select declined |
 | Inventory, URL auth, device verification | Unavailable | Unavailable |
+| Background work: list and stop | Background terminals (CLI 0.158+, experimental API) | Background commands, monitors, subagents and workflows |
+| Background output | What Codex has read from each terminal | The last 8 KiB of a command or monitor |
 | Images/audio/resources or embedded MCP apps | Omitted from result details | Unavailable |
 
 Schema support, Octo UI support, and actual tool availability are different. The generated schema supports more forms than this UI. Arrays, nested objects, formats, patterns, unknown constraints, oversized fields, secret questions, URL elicitation, and device verification are rejected explicitly. No unsupported field is silently dropped to approve a request. Unsupported MCP requests receive decline with null content and a visible notice. Unsupported questions receive an empty answer map and a notice.
@@ -65,6 +67,12 @@ Questions accept one to four unique bounded question strings, each with two to e
 
 Account limits come from `rate_limit_event` (`status`, `resetsAt`, `rateLimitType`, `utilization`); `unifiedWindows` is an upstream internal field read only when present, and the experimental `get_usage` request is not used. Provider commands come from initialize's `commands` array; interactive commands such as `/login` are unavailable through chat.
 
+## Background work
+
+**Codex.** `thread/backgroundTerminals/list` (paged; `processId`, `itemId`, `command`, `cwd`, `osPid`, `cpuPercent`, `rssKb`) is polled after command items and turns, every 3 s while a terminal runs, and when the Background section opens. `thread/backgroundTerminals/terminate` stops one terminal and `thread/backgroundTerminals/clean` stops all. These methods exist only in the experimental API, which Octo enables from CLI 0.158; older installations, or a list that fails, are reported as unavailable, and only an explicit refresh retries. The app-server has no output endpoint for these terminals. Octo keeps a bounded tail (16 KiB per process) of `item/commandExecution/outputDelta` and `aggregatedOutput` for items carrying a `processId`, which is the output Codex itself read. A terminal that leaves the list without a terminate request is shown as exited.
+
+**Claude.** `system` messages `task_started`, `task_updated`, `task_progress` and `task_notification` are folded into one list per process, with `background_tasks_changed` (replace semantics) authoritative for what still runs. Ambient tasks and foreground work are not listed. `stop_task` stops a task and `get_task_output` reads the end of a command's or monitor's output (8 KiB; `output`, `total_bytes`, `truncated`); escape sequences are stripped for display. While background work runs, the connection is kept after `result`; it closes 10 s after the last task ends unless Claude starts another turn. Each send carries a `uuid`, and a result ends the send's turn only when its `user_message_uuids` lists that uuid (CLIs without the field: a result with `origin.kind` `task-notification` does not end it). Main-thread output between turns (`system/init`, a stream event, an assistant message or a control request without `parent_tool_use_id`) starts a continuation labelled with the latest `task_notification` summaries; results ending it carry `origin.kind: "task-notification"`. Stop sends `interrupt` while background work runs, then ignores the stopped turn's remaining frames until its result (at most 5 s); if the CLI does not confirm, the process is ended.
+
 ## Codex steering, skills and Computer Use cleanup
 
 Steering uses `turn/steer` with `threadId`, `expectedTurnId` and text/image `input`; it changes no model, sandbox, approval or working-directory settings. Skills come from `skills/list` (`cwds`, `forceReload`) on the same selected executable as turns. A matching `/name` is sent as `$name` text plus a native `{type: "skill", name, path}` input, preserving arguments, images, captured code and sandbox/approval fields. Unknown names stay ordinary text.
@@ -79,9 +87,9 @@ The dashboard reads Claude Code transcript `assistant` lines (`message.id`, `mes
 
 The adapters were implemented against these installed versions. The Claude control stream has no negotiated protocol version, and newer releases of either CLI may change wire formats.
 
-- **Codex CLI** 0.158.0-alpha.2.1 through 0.162.0-alpha.2, app-server **v2**. Schemas come from `codex app-server generate-json-schema --experimental`; forms reference MCP **2025-11-25**. On 0.158+, the adapter opts into `experimentalApi` for questions and `mcpServerOpenaiFormElicitation` for extended forms. Older installations keep stable form handling, and unsupported extended requests are declined.
+- **Codex CLI** 0.158.0-alpha.2.1 through 0.163.0, app-server **v2**; background terminals checked against 0.163.0. Schemas come from `codex app-server generate-json-schema --experimental`; forms reference MCP **2025-11-25**. On 0.158+, the adapter opts into `experimentalApi` for questions and `mcpServerOpenaiFormElicitation` for extended forms. Older installations keep stable form handling, and unsupported extended requests are declined.
 - **Computer Use** extension 1.0.1001242 (`persist` metadata) and unified-computer-use plugin 26.930.31730 (`turn_ended` hook).
-- **Claude Code** 2.1.289 through 2.1.302.
+- **Claude Code** 2.1.289 through 2.1.346; background tasks checked against 2.1.346 and the matching Agent SDK 0.3.346 type definitions (`SDKTaskStartedMessage`, `SDKBackgroundTasksChangedMessage`, `SDKControlStopTaskRequest`, `SDKControlGetTaskOutputRequest`).
 
 References:
 

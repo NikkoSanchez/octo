@@ -1,12 +1,13 @@
 import { newID, type AgentSettings, type ContextCompaction, type ImageAttachment, type ToolActivity } from "@octo/core";
 import { CancellationError, findExecutable, ProcessFailure } from "@octo/core/node";
+import { ClaudeBackgroundTasks } from "./claudeBackground";
 import { ClaudeConnection } from "./claudeConnection";
 import { decodeClaudeContextUsage, decodeClaudeRateLimit } from "./claudeUsage";
 import { decodeClaudeCommands } from "./commands";
 import { interactionValidationError, makeField, makeInteraction, type AgentInteraction, type AgentInteractionResponse, type InteractionField } from "./interaction";
 import type { JSONObject } from "./jsonLine";
 import { AgentToolDetails } from "./toolDetails";
-import type { AgentCommand, AgentEvent, AgentHarness, AgentModel, AgentPermissionOption } from "./types";
+import type { AgentBackgroundOutput, AgentCommand, AgentEvent, AgentHarness, AgentModel, AgentPermissionOption } from "./types";
 import { ClaudeTranscriptUsage } from "./usageLedger";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -19,14 +20,36 @@ interface Question {
   interaction: AgentInteraction;
 }
 
+export interface ClaudeHarnessOptions {
+  /** How long a connection kept for background work stays open once that work has ended. */
+  idleGraceMs?: number;
+}
+
 /**
  * Uses the user's CLI, auth and settings. Each turn initializes a fresh `claude -p` connection and
- * resumes explicitly, so settings changes cannot inherit a broader permission mode.
+ * resumes explicitly, so settings changes cannot inherit a broader permission mode. The one
+ * exception is background work: its processes belong to the CLI, so while any runs the connection
+ * outlives its turn, Claude's own follow-up turns arrive as continuations, and only a send with
+ * identical settings reuses it.
  */
 export class ClaudeHarness implements AgentHarness {
   onEvent?: (event: AgentEvent) => void;
   private readonly executableOverride: string | undefined;
   private connection: ClaudeConnection | undefined;
+  /** The settings and folder the current connection was started with. */
+  private profile: { args: string; directory: string } | undefined;
+  /** True while the connection is kept between turns for background work. */
+  private idle = false;
+  private idleTimer: NodeJS.Timeout | undefined;
+  private readonly idleGraceMs: number;
+  private readonly background = new ClaudeBackgroundTasks();
+  private publishedTasks = "";
+  /** The current turn was started by Claude itself rather than by a send. */
+  private continuing = false;
+  /** The `uuid` of the user message whose result ends the current turn. */
+  private userMessage: string | undefined;
+  /** After a stop that kept the CLI alive, the stopped turn's remaining frames are ignored until its result. */
+  private discardUntil = 0;
   private generation = newID();
   private active = false;
   private ready = false;
@@ -49,9 +72,10 @@ export class ClaudeHarness implements AgentHarness {
   private draining: ClaudeConnection | undefined;
   private startup: AbortController | undefined;
 
-  constructor(executable?: string, projectsDirectory = ClaudeTranscriptUsage.projectsDirectory()) {
+  constructor(executable?: string, projectsDirectory = ClaudeTranscriptUsage.projectsDirectory(), options: ClaudeHarnessOptions = {}) {
     this.executableOverride = executable;
     this.projectsDirectory = projectsDirectory;
+    this.idleGraceMs = options.idleGraceMs ?? 10_000;
   }
 
   private emit(event: AgentEvent): void {
@@ -96,28 +120,57 @@ export class ClaudeHarness implements AgentHarness {
     }
   }
 
+  private static userFrame(sessionID: string | undefined, prompt: string, images: ImageAttachment[], uuid: string): JSONObject {
+    const content: JSONObject[] = [];
+    if (prompt) content.push({ type: "text", text: prompt });
+    for (const image of images) content.push({ type: "image", source: { type: "base64", media_type: "image/png", data: image.pngBase64 } });
+    // The CLI lists this uuid in `user_message_uuids` on the result that answers it.
+    return { type: "user", uuid, session_id: sessionID ?? "", parent_tool_use_id: null, message: { role: "user", content } };
+  }
+
+  /** Per-turn state for a turn on the current connection. */
+  private beginTurn(continuing: boolean): void {
+    this.generation = newID(); this.active = true; this.continuing = continuing; this.idle = false; this.clearIdleTimer();
+    this.streamedBlocks.clear(); this.thinkingBlocks.clear(); this.tools.clear();
+    this.compaction = undefined; this.contextQueryActive = false; this.contextQueryPending = false;
+  }
+
   async send(prompt: string, sessionID: string | undefined, directory: string, settings: AgentSettings = {}, images: ImageAttachment[] = []): Promise<void> {
     if (this.active) throw new ProcessFailure("exited", "This thread already has a running turn.");
     const args = ClaudeHarness.arguments(settings, sessionID);
+    const profile = { args: ClaudeHarness.arguments(settings, undefined).join("\u0000"), directory };
+    const kept = this.connection;
+    if (kept && this.idle) {
+      // Background work keeps the CLI running; a send with the same settings continues that session.
+      if (this.profile?.args === profile.args && this.profile.directory === directory && sessionID !== undefined && sessionID === this.remoteSession) {
+        const uuid = newID();
+        this.beginTurn(false); this.ready = true; this.userMessage = uuid;
+        try {
+          kept.transport.write(ClaudeHarness.userFrame(sessionID, prompt, images, uuid));
+        } catch (error) {
+          this.active = false; this.ready = false;
+          this.dropConnection();
+          throw error;
+        }
+        return;
+      }
+      if (this.background.runningCount > 0) {
+        throw new ProcessFailure("exited", "Claude is still running background work that was started with this chat's previous model, effort or permissions. Stop it in Background, or switch back to those settings, before sending.");
+      }
+    }
     const executable = this.executableOverride ?? findExecutable("claude");
     if (!executable) throw new ProcessFailure("missing", "claude");
-    const owner = newID(), client = new ClaudeConnection(), startup = new AbortController();
-    this.generation = owner; this.active = true; this.ready = false; this.connection = client; this.remoteSession = sessionID;
+    const client = new ClaudeConnection(), startup = new AbortController();
+    this.dropConnection();
+    this.beginTurn(false); this.ready = false; this.connection = client; this.profile = profile; this.remoteSession = sessionID;
     this.confirmedPermissionMode = undefined; this.startup = startup;
-    this.streamedBlocks.clear(); this.thinkingBlocks.clear(); this.completedMessages.clear(); this.seenRequests.clear(); this.tools.clear();
-    this.compaction = undefined; this.contextQueryActive = false; this.contextQueryPending = false;
-    client.onObject = (object) => {
-      if (this.generation !== owner || !this.active) return;
-      this.receive(object);
-    };
-    client.onDisconnect = (detail) => {
-      if (this.generation !== owner || !this.active) return;
-      this.end({ type: "failed", text: detail });
-    };
+    this.completedMessages.clear(); this.seenRequests.clear();
+    client.onObject = (object) => { if (this.connection === client) this.receive(object); };
+    client.onDisconnect = (detail) => { if (this.connection === client) this.disconnected(detail); };
     try {
       client.start(executable, directory, args);
       const initialized = await client.request({ subtype: "initialize" }, 30_000, startup.signal);
-      if (!this.active || this.generation !== owner || startup.signal.aborted) throw new CancellationError();
+      if (!this.active || this.connection !== client || startup.signal.aborted) throw new CancellationError();
       ClaudeHarness.validatePermissions(initialized, settings);
       this.confirmedPermissionMode = str(initialized.current_permission_mode);
       if (settings.model !== undefined) {
@@ -127,14 +180,12 @@ export class ClaudeHarness implements AgentHarness {
           throw new ProcessFailure("exited", "The selected Claude model does not advertise this effort level.");
         }
       }
-      const content: JSONObject[] = [];
-      if (prompt) content.push({ type: "text", text: prompt });
-      for (const image of images) content.push({ type: "image", source: { type: "base64", media_type: "image/png", data: image.pngBase64 } });
-      this.ready = true;
-      client.transport.write({ type: "user", session_id: sessionID ?? "", parent_tool_use_id: null, message: { role: "user", content } });
+      const uuid = newID();
+      this.ready = true; this.userMessage = uuid;
+      client.transport.write(ClaudeHarness.userFrame(sessionID, prompt, images, uuid));
     } catch (error) {
       client.close();
-      if (this.generation === owner) { this.active = false; this.connection = undefined; this.invalidateRequests(); }
+      if (this.connection === client) { this.active = false; this.ready = false; this.connection = undefined; this.invalidateRequests(); }
       throw error;
     } finally {
       if (this.startup === startup) this.startup = undefined;
@@ -183,6 +234,9 @@ export class ClaudeHarness implements AgentHarness {
 
   private receive(object: JSONObject): void {
     const type = str(object.type);
+    // Background task events arrive during and between turns.
+    if (this.background.receive(object)) { this.publishTasks(); this.checkIdle(); return; }
+    if (!this.active && !this.between(object)) return;
     if (type === "control_request") { this.controlRequest(object); return; }
     if (type === "control_cancel_request" && typeof object.request_id === "string") { this.resolve(object.request_id); return; }
     if (!this.ready) return;
@@ -233,13 +287,14 @@ export class ClaudeHarness implements AgentHarness {
         break;
       }
       case "result": {
+        if (!this.resultEndsTurn(object)) break;
         if (Array.isArray(object.permission_denials) && object.permission_denials.length > 0) {
           this.emit({ type: "activity", text: `Claude declined ${object.permission_denials.length} operation(s) under its permission policy.` });
         }
         if (object.is_error === true) {
           const errors = Array.isArray(object.errors) && object.errors.every((e) => typeof e === "string") ? (object.errors as string[]).join("\n") : undefined;
-          this.end({ type: "failed", text: AgentToolDetails.text(str(object.result) ?? errors ?? "Claude reported an error.") }, true);
-        } else this.end({ type: "finished" }, true);
+          this.end({ type: "failed", text: AgentToolDetails.text(str(object.result) ?? errors ?? "Claude reported an error.") }, "result");
+        } else this.end({ type: "finished" }, "result");
         break;
       }
       case "system": {
@@ -264,12 +319,53 @@ export class ClaudeHarness implements AgentHarness {
         }
         break;
       }
-      case "rate_limit_event": {
-        const usage = decodeClaudeRateLimit(isObject(object.rate_limit_info) ? object.rate_limit_info : {});
-        if (usage) this.emit({ type: "usage", usage });
-        break;
-      }
+      case "rate_limit_event": this.rateLimit(object); break;
     }
+  }
+
+  private rateLimit(object: JSONObject): void {
+    const usage = decodeClaudeRateLimit(isObject(object.rate_limit_info) ? object.rate_limit_info : {});
+    if (usage) this.emit({ type: "usage", usage });
+  }
+
+  /**
+   * A frame on a connection kept between turns for background work. Main-thread output means
+   * Claude started a turn of its own (it reports finished work to the model); that becomes a
+   * continuation. Returns true when the frame belongs to that new turn.
+   */
+  private between(object: JSONObject): boolean {
+    const type = str(object.type);
+    if (!this.idle) return false;
+    if (Date.now() < this.discardUntil) {
+      // What remains of a stopped turn, up to its result.
+      if (type === "result") this.discardUntil = 0;
+      else if (type === "control_request" && typeof object.request_id === "string") {
+        try { this.connection?.reject(object.request_id, "The turn was stopped in Octo."); } catch { /* gone */ }
+      }
+      return false;
+    }
+    const session = str(object.session_id);
+    if (session && this.remoteSession !== undefined && session !== this.remoteSession) return false;
+    if (type === "rate_limit_event") { this.rateLimit(object); return false; }
+    // A background subagent's own work is not a main-thread turn.
+    if (object.parent_tool_use_id !== undefined && object.parent_tool_use_id !== null) return false;
+    const starts = type === "stream_event" || type === "assistant" || type === "control_request" || (type === "system" && object.subtype === "init");
+    if (!starts) return false;
+    this.beginTurn(true); this.ready = true; this.userMessage = undefined;
+    this.emit({ type: "continuation", text: this.background.takeNotice() ?? "Claude continued on its own." });
+    return true;
+  }
+
+  /**
+   * Claude answers a send with a result listing its uuid. Its own turns (reporting finished
+   * background work) end with results of origin `task-notification`, which can arrive while a
+   * send waits behind them.
+   */
+  private resultEndsTurn(object: JSONObject): boolean {
+    if (this.continuing) return true;
+    const answered = object.user_message_uuids;
+    if (Array.isArray(answered) && answered.length > 0) return this.userMessage !== undefined && answered.includes(this.userMessage);
+    return !(isObject(object.origin) && object.origin.kind === "task-notification");
   }
 
   /** One query in flight per turn; responses that arrive meanwhile schedule a single follow-up. */
@@ -432,9 +528,13 @@ export class ClaudeHarness implements AgentHarness {
     for (const id of questionIDs) this.emit({ type: "interactionResolved", id });
   }
 
-  private end(event: AgentEvent, reportContext = false): void {
+  /**
+   * Ends the current turn. After a result the CLI stays up while background work runs, since
+   * ending the process would stop that work; `keep` keeps it for a stop that left it running.
+   */
+  private end(event: AgentEvent, how: "result" | "close" | "keep" = "close"): void {
     if (!this.active) return;
-    this.active = false; this.ready = false; this.invalidateRequests();
+    this.active = false; this.ready = false; this.continuing = false; this.userMessage = undefined; this.invalidateRequests();
     for (const [id, tool] of this.tools) {
       if (tool.state !== "running") continue;
       const ended = { ...tool, state: "interrupted" as const };
@@ -446,19 +546,107 @@ export class ClaudeHarness implements AgentHarness {
       this.emit({ type: "compaction", compaction: this.compaction });
     }
     const client = this.connection;
-    this.connection = undefined;
     const session = this.remoteSession;
-    if (reportContext && client && session) {
-      // Final accounting arrives after the result, like Codex's late usage notification.
-      this.draining?.close();
-      this.draining = client;
-      void this.reportContext(client, session).then(() => {
-        if (event.type === "finished") client.finish(); else client.close();
-        if (this.draining === client) this.draining = undefined;
-      });
-    } else if (event.type === "finished") client?.finish();
-    else client?.close();
+    if (client && (how === "keep" || (how === "result" && this.background.runningCount > 0))) {
+      this.idle = true;
+      if (how === "result" && session) void this.reportContext(client, session);
+    } else {
+      this.connection = undefined; this.idle = false;
+      if (how === "result" && client && session) {
+        // Final accounting arrives after the result, like Codex's late usage notification.
+        this.draining?.close();
+        this.draining = client;
+        void this.reportContext(client, session).then(() => {
+          if (event.type === "finished") client.finish(); else client.close();
+          if (this.draining === client) this.draining = undefined;
+        });
+      } else if (event.type === "finished") client?.finish();
+      else client?.close();
+      if (client) this.background.disconnect();
+    }
+    this.publishTasks();
     this.emit(event);
+    this.checkIdle();
+  }
+
+  /** The CLI process exited. Background work ran inside it, so it ended too. */
+  private disconnected(detail: string): void {
+    if (this.active) { this.end({ type: "failed", text: detail }); return; }
+    this.connection = undefined; this.idle = false; this.clearIdleTimer();
+    this.background.disconnect();
+    this.publishTasks();
+  }
+
+  /** Lets a kept connection's CLI exit (or stops it at once when it is broken). */
+  private dropConnection(graceful = true): void {
+    const client = this.connection;
+    this.clearIdleTimer(); this.idle = false;
+    if (!client) return;
+    this.connection = undefined;
+    if (graceful) client.finish(); else client.close();
+    this.background.disconnect();
+    this.publishTasks();
+  }
+
+  /** Once background work is over, the kept connection closes after a short grace for Claude's report turn. */
+  private checkIdle(): void {
+    const client = this.connection;
+    if (this.active || !this.idle || !client) return;
+    if (this.background.runningCount > 0) { this.clearIdleTimer(); return; }
+    if (this.idleTimer) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = undefined;
+      if (this.connection === client && this.idle && !this.active && this.background.runningCount === 0) this.dropConnection();
+    }, this.idleGraceMs);
+    this.idleTimer.unref?.();
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+  }
+
+  private publishTasks(force = false): void {
+    const tasks = this.background.list(this.connection !== undefined);
+    const key = JSON.stringify(tasks);
+    if (!force && key === this.publishedTasks) return;
+    this.publishedTasks = key;
+    this.emit({ type: "backgroundTasks", tasks });
+  }
+
+  refreshBackgroundTasks(): void { this.publishTasks(true); }
+
+  async stopBackgroundTask(id: string): Promise<void> {
+    const client = this.connection;
+    if (!client || !this.background.isRunning(id)) throw new ProcessFailure("exited", "This background task is no longer running.");
+    // Claude reports the outcome as task_updated and task_notification.
+    await client.request({ subtype: "stop_task", task_id: id }, 10_000);
+  }
+
+  async stopAllBackgroundTasks(): Promise<void> {
+    const failures: string[] = [];
+    for (const id of this.background.runningIDs()) {
+      try { await this.stopBackgroundTask(id); } catch (error) { failures.push((error as Error).message); }
+    }
+    if (failures.length > 0) throw new ProcessFailure("exited", [...new Set(failures)].join("\n"));
+  }
+
+  async backgroundOutput(id: string): Promise<AgentBackgroundOutput> {
+    const client = this.connection;
+    if (!client) throw new ProcessFailure("exited", "The Claude process that ran this task has exited, so its output is no longer available here.");
+    if (!this.background.hasOutput(id)) throw new ProcessFailure("exited", "Claude reports output only for background commands and monitors.");
+    const response = await client.request({ subtype: "get_task_output", task_id: id }, 10_000);
+    return {
+      text: typeof response.output === "string" ? response.output : "",
+      totalBytes: typeof response.total_bytes === "number" && Number.isFinite(response.total_bytes) ? response.total_bytes : undefined,
+      truncated: response.truncated === true,
+      source: "The end of the command's output, as Claude Code's /tasks view shows it (at most 8 KiB).",
+    };
+  }
+
+  dismissEndedBackgroundTasks(): void {
+    this.background.dismissEnded();
+    this.publishTasks();
   }
 
   async steer(): Promise<void> {
@@ -467,14 +655,26 @@ export class ClaudeHarness implements AgentHarness {
 
   async interrupt(): Promise<void> {
     this.startup?.abort();
-    this.end({ type: "interrupted" });
+    const client = this.connection;
+    if (!this.active || !this.ready || !client || this.background.runningCount === 0) { this.end({ type: "interrupted" }); return; }
+    // Like Esc in Claude Code: the turn stops and background work keeps running.
+    this.discardUntil = Date.now() + 5_000;
+    this.end({ type: "interrupted" }, "keep");
+    try {
+      await client.request({ subtype: "interrupt" }, 5_000);
+    } catch {
+      // A turn the CLI did not confirm stopping cannot be left running; ending the process ends it.
+      if (this.connection === client && !this.active) this.dropConnection(false);
+    }
   }
 
   shutdown(): void {
     this.startup?.abort();
+    this.clearIdleTimer();
     if (this.active) this.end({ type: "interrupted" });
-    this.connection?.close(); this.connection = undefined;
+    this.connection?.close(); this.connection = undefined; this.idle = false;
     this.draining?.close(); this.draining = undefined;
+    this.background.disconnect();
     this.generation = newID();
   }
 }

@@ -14,7 +14,7 @@ export const ThreadPreview = {
     if (!message) return undefined;
     const text = ThreadPreview.plain(message.text);
     if (!text) return undefined;
-    return message.role === "user" ? "You: " + text : text;
+    return message.role === "user" && message.isBackgroundNotice !== true ? "You: " + text : text;
   },
 
   /**

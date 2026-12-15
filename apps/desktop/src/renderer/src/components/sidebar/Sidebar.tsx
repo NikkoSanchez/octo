@@ -21,7 +21,7 @@ function threadMenu(thread: SidebarThread, chats: boolean): MenuSpec[] {
     { label: "Rename…", action: () => useUI.setState({ sidebarEdit: { kind: "rename", projectID: thread.projectID, threadID: thread.id } }) },
     { label: chats ? "New Chat" : "New Thread in Project", action: () => newThread(thread.projectID) },
     { type: "separator" },
-    { label: "Delete Thread…", enabled: !thread.running, action: () => useUI.setState({ sidebarEdit: { kind: "remove", projectID: thread.projectID, threadID: thread.id } }) },
+    { label: "Delete Thread…", enabled: !thread.running && thread.background === 0, action: () => useUI.setState({ sidebarEdit: { kind: "remove", projectID: thread.projectID, threadID: thread.id } }) },
   ];
 }
 
@@ -247,6 +247,7 @@ function resultRow(result: { id: string; projectID: string } | undefined): Sideb
   return {
     id: thread.id, projectID: project.id, projectName: project.isChatCollection ? "Chats" : project.name, title: thread.title, harness: thread.harness,
     pinned: thread.isPinned, unread: hasUnreadCompletion(thread), running: state.running.includes(thread.id),
+    background: (state.backgroundTasks[thread.id] ?? []).filter((t) => t.state === "running").length,
     activityAt: threadActivityAt(thread), hasMessages: thread.messages.length > 0,
   };
 }

@@ -1,6 +1,6 @@
 // The state the main process publishes to the renderer. The renderer mirrors it read-only; every
 // change goes through a command. Values are plain data so they cross IPC unchanged.
-import type { AgentCommand, AgentModel, AgentUsage, ClaudeAuthStatus, CommitMessageModel, HarnessDescriptor, AgentInteraction } from "@octo/agents";
+import type { AgentBackgroundTask, AgentCommand, AgentModel, AgentUsage, ClaudeAuthStatus, CommitMessageModel, HarnessDescriptor, AgentInteraction } from "@octo/agents";
 import type { AppTheme, BrowserAnnotation, ChatMessage, CodeAttachment, HarnessID, ImageAttachment, WorkspaceArchive } from "@octo/core";
 
 export interface PendingApproval {
@@ -43,6 +43,10 @@ export interface AppState {
   pausedQueues: string[];
   approvals: Record<string, PendingApproval[]>;
   interactions: Record<string, AgentInteraction[]>;
+  /** Per thread: the background work its CLI reports (session-only; it ends with the CLI process). */
+  backgroundTasks: Record<string, AgentBackgroundTask[]>;
+  /** Per thread: why the CLI cannot list background work. */
+  backgroundNotices: Record<string, string>;
   drafts: Record<string, DraftAttachments>;
   importingImages: string[];
   modelCatalogs: Record<string, AgentModel[]>;

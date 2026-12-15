@@ -63,6 +63,12 @@ One command registry (`lib/commands.ts`) supplies the palette, the menu bar, key
 
 When review and terminal are closed, the project actions card floats in the chat's trailing margin only when a 260-point card plus spacing fits beside the 840-point chat column; otherwise it opens as a popover from the titlebar capsule. Git reads remain in main and refresh on selection, checkout events, focus and agent completion.
 
+## Background work
+
+Agent CLIs keep some work running beside or after a turn: Codex's background terminals and Claude Code's background commands, monitors and subagents. Octo does not run or track these processes itself. Each adapter reports the CLI's own set as `AgentEvent.backgroundTasks` (a full replacement, session-only) and implements the optional `AgentHarness` background methods (refresh, stop, stop all, output, dismiss ended). `AppStore` publishes the set as `backgroundTasks[threadID]`; output is fetched on request rather than published, because it is polled while shown. The composer's Background section and the sidebar row count read that state.
+
+The work lives inside the CLI process, so ending that process ends it. Deleting a thread, removing its project or changing the Codex executable is refused while a thread has running background work. Codex's app-server already outlives turns. A Claude connection normally closes after its result, but stays open while background work runs: a send with identical settings reuses it, a send with different settings is refused until that work is stopped, and Stop interrupts the turn through the CLI instead of ending the process. Claude may start a turn of its own to report finished work; the adapter emits `continuation`, and the store opens a turn with an `isBackgroundNotice` message carrying the CLI's reason.
+
 ## Review and editor surfaces
 
 The lazily loaded review card shows the selected project's panel tabs and keeps every open surface mounted: Changes, Files with one Pierre editor per open file tab, and one pane per browser tab. Hidden surfaces leave the accessibility tree with `inert`. Panel tabs and preview/pinned paths use the Core archive model.

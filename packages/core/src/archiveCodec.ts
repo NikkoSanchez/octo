@@ -192,6 +192,7 @@ export function decodeMessage(value: unknown): ChatMessage {
     work: o.work === undefined || o.work === null ? undefined : decodeWork(o.work),
     toolActivity: o.toolActivity === undefined || o.toolActivity === null ? undefined : decodeTool(o.toolActivity),
     isSteering: typeof o.isSteering === "boolean" ? o.isSteering : undefined,
+    isBackgroundNotice: typeof o.isBackgroundNotice === "boolean" ? o.isBackgroundNotice : undefined,
   });
 }
 
@@ -201,7 +202,7 @@ export function encodeMessage(m: ChatMessage): JSONObject {
     browserAnnotations: m.browserAnnotations.map(encodeAnnotation), createdAt: toArchiveDate(m.createdAt),
     completedAt: m.completedAt === undefined ? undefined : toArchiveDate(m.completedAt),
     work: m.work ? encodeWork(m.work) : undefined, toolActivity: m.toolActivity ? { ...m.toolActivity } : undefined,
-    isSteering: m.isSteering,
+    isSteering: m.isSteering, isBackgroundNotice: m.isBackgroundNotice,
   });
 }
 

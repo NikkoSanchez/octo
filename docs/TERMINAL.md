@@ -1,6 +1,6 @@
 # Terminal configuration
 
-Octo uses the official libghostty-vt emulation core through T3 Code's browser adapter and a Canvas 2D renderer. It does not launch the Ghostty application or use its Metal renderer. Fonts, selection and rendering can differ from the Ghostty app.
+Octo uses the official libghostty-vt emulation core, built to WebAssembly, through its own browser adapter and a Canvas 2D renderer. It does not launch the Ghostty application or use its Metal renderer. Fonts, selection and rendering can differ from the Ghostty app.
 
 ## User settings
 
@@ -25,10 +25,10 @@ Open in Neovim uses the installed Neovim and its normal configuration (LazyVim o
 
 ## Upstream maintenance
 
-T3 Code adapter revision: `c79ef8c454e1268ff79da5a9dcb74572e86f7861`.
+libghostty-vt release: `vt-1.0.2` (revision `573c4a21e02311ae87844af26b6a7a179f82858e`), recorded in `native/libghostty-vt/VERSION`.
 
-libghostty-vt revision: `9f62873bf195e4d8a762d768a1405a5f2f7b1697`.
+`scripts/build-libghostty-wasm.sh` builds `ghostty-vt.wasm` from that Ghostty revision and `ghostty-write-pty.wasm` from `scripts/ghostty-write-pty.zig`. It downloads Zig into `~/.cache/octo`, checking the archive against a pinned SHA-256, and clones Ghostty there. The build is reproducible: it matches the checked-in `ghostty-vt.wasm` byte for byte. Building or testing Octo does not rebuild or change the pin.
 
-`native/libghostty-vt/provenance.json` records the copied assets and hashes. Local integration changes are import/support helpers and the transport around the adapter. Core emulation, runtime, Canvas renderer and WASM retain their upstream implementation. Licenses ship in `THIRD_PARTY_NOTICES.md`.
+`native/libghostty-vt/provenance.json` records the release, artifact hashes and the copied C headers. The TypeScript adapter was derived from T3 Code and is maintained in Octo; it does not track T3. Licenses ship in `THIRD_PARTY_NOTICES.md`.
 
-`scripts/build-libghostty-wasm.sh` is the explicit manual rebuild recipe. Building or testing Octo does not rebuild or change the pin. An intentional update must review the upstream changes, record provenance, regenerate notices and verify the ABI, keyboard encoding and native shell/editor workflows.
+To update libghostty-vt: pick a Ghostty `vt-*` release tag, set `VERSION` to its revision and the script's `GHOSTTY_VT_VERSION` to its version, copy that revision's `include/` headers, rebuild, adapt the adapter to any C ABI changes, then record provenance, regenerate notices and verify the ABI test, keyboard encoding and native shell/editor workflows (`pnpm test`, `pnpm smoke`).

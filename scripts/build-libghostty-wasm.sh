@@ -8,9 +8,11 @@ CANONICAL_VENDOR_DIR="${REPO_DIR}/native/libghostty-vt"
 VENDOR_DIR="${REPO_DIR}/apps/desktop/src/renderer/src/terminal/ghostty/vendor"
 
 GHOSTTY_REVISION="$(tr -d '[:space:]' < "${CANONICAL_VENDOR_DIR}/VERSION")"
-GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/t3code/ghostty-${GHOSTTY_REVISION:0:8}}"
-GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.15.2}"
+GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/octo/ghostty-${GHOSTTY_REVISION:0:8}}"
+GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
+# The VERSION revision is a Ghostty release tag; the library version string must match it.
+GHOSTTY_VT_VERSION="1.0.2"
 
 log() {
   printf '[libghostty-vt-wasm] %s\n' "$*"
@@ -49,19 +51,35 @@ ensure_zig() {
     *) die "unsupported host architecture: ${host_arch}" ;;
   esac
 
-  cache_dir="${HOME}/.cache/t3code/zig-${GHOSTTY_ZIG_VERSION}"
+  cache_dir="${HOME}/.cache/octo/zig-${GHOSTTY_ZIG_VERSION}"
   GHOSTTY_ZIG="${cache_dir}/zig"
   if [[ -x "${GHOSTTY_ZIG}" ]]; then
     return
   fi
 
+  # SHA-256 from https://ziglang.org/download/index.json; update together with GHOSTTY_ZIG_VERSION.
+  local expected_sha
+  case "${GHOSTTY_ZIG_VERSION}-${host_arch}-${host_os}" in
+    0.17.0-aarch64-macos) expected_sha="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a" ;;
+    0.17.0-x86_64-macos) expected_sha="4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6" ;;
+    0.17.0-aarch64-linux) expected_sha="9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8" ;;
+    0.17.0-x86_64-linux) expected_sha="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026" ;;
+    *) die "no pinned checksum for Zig ${GHOSTTY_ZIG_VERSION} on ${host_arch}-${host_os}; set GHOSTTY_ZIG" ;;
+  esac
+
   require_cmd curl
   require_cmd tar
-  mkdir -p "${cache_dir}"
+  require_cmd shasum
+  local archive
+  archive="$(mktemp -d)/zig.tar.xz"
   log "downloading Zig ${GHOSTTY_ZIG_VERSION}"
-  curl -fsSL \
-    "https://ziglang.org/download/${GHOSTTY_ZIG_VERSION}/zig-${host_arch}-${host_os}-${GHOSTTY_ZIG_VERSION}.tar.xz" \
-    | tar -xJ --strip-components=1 -C "${cache_dir}"
+  curl -fsSL -o "${archive}" \
+    "https://ziglang.org/download/${GHOSTTY_ZIG_VERSION}/zig-${host_arch}-${host_os}-${GHOSTTY_ZIG_VERSION}.tar.xz"
+  [[ "$(shasum -a 256 "${archive}" | cut -d' ' -f1)" == "${expected_sha}" ]] || \
+    die "Zig ${GHOSTTY_ZIG_VERSION} archive does not match its pinned checksum"
+  mkdir -p "${cache_dir}"
+  tar -xJ --strip-components=1 -C "${cache_dir}" -f "${archive}"
+  rm -rf "$(dirname "${archive}")"
 }
 
 ensure_ghostty_source() {
@@ -98,14 +116,17 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
 (
   cd "${GHOSTTY_SOURCE_DIR}"
   # The pinned revision rides along as semver build metadata so the artifact
-  # identifies its own provenance through ghostty_build_info(); mobile's
-  # VERSION file stays the single source of truth for the pin.
+  # identifies its own provenance through ghostty_build_info(); the ABI test
+  # checks it against native/libghostty-vt/VERSION, the single source of truth.
+  # The adapter never calls the snapshot, search, or color C APIs; leaving them
+  # out keeps the artifact inside the runtime ABI test's size budget.
   "${GHOSTTY_ZIG}" build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
-    -Dlib-version-string="0.1.0-dev+${GHOSTTY_REVISION}" \
+    -Dvt-features=-snapshot,-search,-color \
+    -Dlib-version-string="${GHOSTTY_VT_VERSION}+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 

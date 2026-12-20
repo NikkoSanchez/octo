@@ -181,6 +181,9 @@ function Pane({ id, tab, visible, focused, bounds }: { id: string; tab?: Termina
     void GhosttyTerminalSurface.create(host.current!, {
       theme: terminalTheme(theme, dark, config), font: { family: config?.fontFamily, size: config?.fontSize }, visible: showing.current,
       onData: (data) => run("terminal", "write", id, data),
+      // Binary mouse reports and query replies go to the same pty write, as before the adapter split them.
+      onBinary: (data) => run("terminal", "write", id, data),
+      onReply: (data) => run("terminal", "write", id, data),
       onResize: (cols, rows) => run("terminal", "resize", id, cols, rows),
       onSelectionChange: () => {},
       beforeKey: (event) => {

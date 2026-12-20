@@ -1,4 +1,4 @@
-// Octo equivalents of T3 app-level helpers. Terminal implementation remains vendored.
+// Small platform and font helpers shared by the terminal adapter.
 export const isMacPlatform = (platform: string) => /Mac|iPhone|iPad|iPod/i.test(platform);
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 export function isMonospaceFamily(family: string): boolean {

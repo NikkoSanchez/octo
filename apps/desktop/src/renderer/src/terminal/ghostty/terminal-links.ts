@@ -7,6 +7,8 @@ export interface TerminalLinkMatch {
   text: string;
   start: number;
   end: number;
+  /** A shorter reading of `text` (such as without a trailing `:line:col`) to try when `text` is not a file. Not produced yet. */
+  fallback?: { text: string; end: number };
 }
 
 export interface TerminalBufferLineLike {

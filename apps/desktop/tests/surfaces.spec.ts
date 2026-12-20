@@ -216,6 +216,28 @@ test("Open in Neovim reuses the user-configured session and returns to its shell
 });
 
 
+test("a new conversation moves between a project and Chats with its draft", async () => {
+  const { page, close } = await launchProject();
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript).toContainText("What are we building?");
+    await editor.fill("plan the next release");
+    await page.getByRole("button", { name: "Project: repository. Choose project", exact: true }).click();
+    await page.getByRole("option", { name: "No project", exact: true }).click();
+    await expect(transcript).toContainText("What's on your mind?");
+    await expect(editor).toHaveValue("plan the next release");
+    await page.getByRole("button", { name: "Project: No project. Choose project", exact: true }).click();
+    await page.screenshot({ path: test.info().outputPath("project-picker.png") });
+    await page.getByRole("option", { name: "repository", exact: true }).click();
+    await expect(transcript).toContainText("What are we building?");
+    await expect(page.getByTestId("workspace-titlebar")).toContainText("repository");
+    await expect(editor).toHaveValue("plan the next release");
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
 test("project actions, theme gallery and usage remain available after hiding the window", async () => {
   const { app, page, root, close } = await launchProject();
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));

@@ -10,6 +10,19 @@
 .welcome { display: flex; flex-direction: column; gap: 10px; padding: 30px 6px 0; }
 .welcome h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .welcome p { margin: 0; color: var(--secondary); font-size: 14px; line-height: 1.45; }
+.welcome .projectPicker { align-self: flex-start; max-width: 100%; margin: -2px 0 2px -8px; gap: 7px; font-size: 15px; font-weight: 500; color: var(--foreground); }
+.projectPicker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projectPicker svg { flex: none; color: var(--secondary); }
+
+.projectList { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.projectSearch { display: flex; align-items: center; gap: 7px; padding: 7px 8px; color: var(--secondary); border-bottom: 1px solid var(--hairline); margin-bottom: 2px; }
+.projectSearch input { flex: 1; min-width: 0; border: none; background: none; outline: none; color: var(--foreground); font-size: 13px; padding: 0; }
+.projectOptions { display: flex; flex-direction: column; gap: 1px; max-height: 320px; overflow-y: auto; }
+.projectOption { justify-content: flex-start; gap: 8px; width: 100%; text-align: left; }
+.projectOption > svg:first-child { color: var(--secondary); }
+.projectName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projectCurrent { flex: none; color: var(--accent); }
+.projectNote { margin: 0; padding: 8px; color: var(--secondary); font-size: 12px; line-height: 1.4; }
 
 .message { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 6px; border-radius: 6px; }
 .fromUser { align-items: flex-end; padding-left: 54px; }

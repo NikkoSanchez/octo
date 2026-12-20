@@ -101,7 +101,7 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
       <div className={styles.transcriptFrame}>
         <div ref={scroller} className={styles.transcript} data-testid="transcript" tabIndex={-1}>
           <div ref={content}>
-            <Transcript messages={thread.messages} active={info.running} projectChat={info.projectChat} find={find} matchIndex={matchIndex}
+            <Transcript threadID={threadID} messages={thread.messages} active={info.running} projectChat={info.projectChat} find={find} matchIndex={matchIndex}
               expanded={expanded} setExpanded={setExpanded} />
           </div>
         </div>

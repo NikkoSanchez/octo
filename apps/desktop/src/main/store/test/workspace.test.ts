@@ -369,6 +369,51 @@ describe("Projectless chats", () => {
     await store.shutdown();
   });
 
+  it("moves a conversation that hasn't started between Chats and projects, keeping its draft", async () => {
+    const directory = root();
+    const { store, storage } = await makeStore(directory);
+    const chat = store.thread!, chats = chatsProject(store.archive)!;
+    const waiting = makeThread({ workingDirectory: join(directory, "repo") });
+    const project = makeProject({ name: "Repo", rootPath: join(directory, "repo"), threads: [waiting] }); project.isCollapsed = true;
+    store.state.update((d) => { d.archive.projects.push(project as never); });
+    store.setDraftReady(chat.id, true);
+    store.state.update((d) => { d.drafts[chat.id] = { images: [], files: [{ id: "f", name: "notes.md", path: "/tmp/notes.md", size: 1 }], code: [], annotations: [] } as never; });
+
+    // Into a project: the untouched thread already waiting there gives way, and the draft follows.
+    await store.moveDraftThread(chat.id, project.id);
+    expect(store.project?.id).toBe(project.id);
+    expect(store.thread?.id).toBe(chat.id);
+    expect(store.thread?.workingDirectory).toBe(project.rootPath);
+    expect(store.thread?.title).toBe("New thread");
+    expect(store.project?.threads.map((t) => t.id)).toEqual([chat.id]);
+    expect(store.project?.isCollapsed).toBe(false);
+    expect(chatsProject(store.archive)?.threads).toEqual([]);
+    expect(store.draft(chat.id).files.map((f) => f.name)).toEqual(["notes.md"]);
+
+    // Back to Chats: it gets its private chat directory again.
+    await store.moveDraftThread(chat.id, chats.id);
+    expect(store.project?.isChatCollection).toBe(true);
+    expect(store.thread?.title).toBe("New chat");
+    expect(store.thread?.workingDirectory).toBe(chat.workingDirectory);
+    expect(existsSync(store.thread!.workingDirectory)).toBe(true);
+    await store.saveNow();
+    const saved = await storage.load();
+    expect(saved.selectedThreadID).toBe(chat.id);
+    expect(saved.projects.find((p) => p.id === project.id)?.threads).toEqual([]);
+
+    // Code selections belong to a checkout, and a started conversation stays where it ran.
+    store.state.update((d) => { d.drafts[chat.id].annotations.push({ id: "a" } as never); });
+    await store.moveDraftThread(chat.id, project.id);
+    expect(store.project?.isChatCollection).toBe(true);
+    expect(store.s.error).toContain("Remove the attached code");
+    store.state.update((d) => { d.drafts[chat.id].annotations = []; d.archive.projects.find((p) => p.isChatCollection)!.threads[0].messages = [makeMessage("user", "Started")]; });
+    await store.moveDraftThread(chat.id, project.id);
+    expect(store.thread?.id).toBe(chat.id);
+    expect(store.project?.isChatCollection).toBe(true);
+    expect(store.s.error).toBe("Only a conversation that hasn't started can change projects.");
+    await store.shutdown();
+  });
+
   it("cannot remove, rename or pin the built-in collection", async () => {
     const directory = root();
     const { store } = await makeStore(directory);

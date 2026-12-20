@@ -502,6 +502,64 @@ export class AppStore {
     this.saveSoon();
   }
 
+  /**
+   * Why a thread can't move to another project, if it can't. Only a thread that hasn't started moves:
+   * its history and provider session belong to the checkout it ran in. Code selections and browser
+   * captures belong to their project's checkout, so they must leave the draft first.
+   */
+  private moveProblem(threadID: string): string | undefined {
+    const thread = this.findThread(threadID);
+    if (!thread) return "This chat no longer exists.";
+    if (thread.messages.length > 0 || thread.remoteSessionID !== undefined || this.isRunning(threadID) || (this.s.queued[threadID]?.length ?? 0) > 0 || this.harnesses.has(threadID)) {
+      return "Only a conversation that hasn't started can change projects.";
+    }
+    if (this.s.importingFiles.includes(threadID)) return "Wait for the attached files to finish importing.";
+    const draft = this.draft(threadID);
+    if (draft.code.length > 0 || draft.annotations.length > 0) return "Remove the attached code and browser captures first. They belong to this project's checkout.";
+    return undefined;
+  }
+
+  /**
+   * Moves a thread that hasn't started into another project, or into Chats, and selects it there. The
+   * draft (text, images and files) stays with it. An untouched new thread already waiting in the
+   * destination is removed rather than left as a duplicate.
+   */
+  async moveDraftThread(threadID: string, projectID: string): Promise<void> {
+    if (!this.s.canSave || this.shuttingDown) return;
+    const source = this.archive.projects.find((p) => p.threads.some((t) => t.id === threadID));
+    const target = this.archive.projects.find((p) => p.id === projectID);
+    if (!source || !target || source.id === target.id) return;
+    const problem = this.moveProblem(threadID);
+    if (problem) { this.setError(problem); return; }
+    let directory = target.rootPath;
+    if (target.isChatCollection) {
+      try { directory = await this.storage.prepareChatDirectory(threadID); }
+      catch (error) { this.setError(`Could not prepare chat: ${(error as Error).message}`); return; }
+      this.preparedChats.set(threadID, directory);
+    }
+    // Preparing the chat folder awaited; the thread, its draft or the projects may have changed meanwhile.
+    const owner = this.archive.projects.find((p) => p.threads.some((t) => t.id === threadID));
+    if (owner?.id !== source.id || !this.archive.projects.some((p) => p.id === projectID)) return;
+    const late = this.moveProblem(threadID);
+    if (late) { this.setError(late); return; }
+    const spare = this.archive.projects.find((p) => p.id === projectID)!.threads.filter((t) =>
+      t.messages.length === 0 && t.remoteSessionID === undefined && !t.isPinned && !t.isTitleManuallySet && !this.isRunning(t.id) && !this.hasDraft(t.id)
+      && !(this.s.queued[t.id]?.length) && !this.harnesses.has(t.id) && !this.hasBackgroundWork(t.id));
+    for (const thread of spare) this.deleteThread(thread.id, projectID);
+    this.cancelTitle(threadID);
+    this.state.update((d) => {
+      const from = d.archive.projects.find((p) => p.id === source.id)!, to = d.archive.projects.find((p) => p.id === projectID)!;
+      const [thread] = from.threads.splice(from.threads.findIndex((t) => t.id === threadID), 1);
+      thread.workingDirectory = directory;
+      if (!thread.isTitleManuallySet) thread.title = to.isChatCollection ? "New chat" : "New thread";
+      to.threads.push(thread);
+      to.isCollapsed = false;
+      d.archive.selectedProjectID = projectID;
+      d.archive.selectedThreadID = threadID;
+    });
+    this.saveSoon();
+  }
+
   private updateProject(id: string, change: (project: Draft<WorkspaceProject>) => void, includeChats = false): void {
     this.state.update((d) => {
       const project = d.archive.projects.find((p) => p.id === id && (includeChats || !p.isChatCollection));

@@ -7,6 +7,7 @@ import {
 import { run } from "../../bridge";
 import { cx, HoverButton, ShimmerText } from "../controls";
 import { FindHighlightContext, Highlighted, Markdown } from "./Markdown";
+import { ProjectPicker } from "./ProjectPicker";
 import styles from "./chat.module.css";
 
 export interface FindResults { query: string; ids: string[] }
@@ -15,7 +16,8 @@ export interface FindResults { query: string; ids: string[] }
  * Every turn of the conversation. It compares its inputs, so publications that don't touch this
  * thread (sidebar changes, other threads streaming, model loading) skip rebuilding the turns.
  */
-export const Transcript = memo(function Transcript({ messages, active, projectChat, find, matchIndex, expanded, setExpanded }: {
+export const Transcript = memo(function Transcript({ threadID, messages, active, projectChat, find, matchIndex, expanded, setExpanded }: {
+  threadID: string;
   messages: ChatMessage[];
   active: boolean;
   projectChat: boolean;
@@ -32,6 +34,7 @@ export const Transcript = memo(function Transcript({ messages, active, projectCh
       {messages.length === 0 && (
         <div className={styles.welcome}>
           <h1>{projectChat ? "What are we building?" : "What's on your mind?"}</h1>
+          <ProjectPicker threadID={threadID} />
           <p>{projectChat
             ? "Start a conversation about this project. Select code in the review pane to attach precise context."
             : "Ask a question, explore an idea, or work through something. Your conversations live here in Chats."}</p>

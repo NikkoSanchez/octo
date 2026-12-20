@@ -4,7 +4,7 @@ export const SERVICE_ACTIONS = {
   store: [
     "dismissError", "openChats", "newChat", "chooseProject", "addProject", "selectProject", "selectThread", "markThreadRead", "newThread",
     "toggleProjectPin", "toggleProjectCollapse", "toggleProjectsSection", "toggleRecentSection", "toggleThreadPin", "renameProject",
-    "renameThread", "deleteThread", "removeProject", "changeHarness", "loadModels", "loadCommands", "selectModel", "selectAgent",
+    "renameThread", "deleteThread", "moveDraftThread", "removeProject", "changeHarness", "loadModels", "loadCommands", "selectModel", "selectAgent",
     "selectReasoning", "selectPermissions", "selectCommitMessageModel", "loadCommitMessageModels", "loadUsage", "setDraftReady",
     "pasteImage", "chooseFiles", "importFiles", "removeDraftImage", "removeDraftFile", "removeDraftCode", "removeDraftAnnotation", "attach", "send",
     "removeQueued", "resumeQueue", "steerQueued", "stop", "answer", "respond", "chooseCodexExecutable", "setCodexExecutable",

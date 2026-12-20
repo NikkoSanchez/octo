@@ -40,11 +40,11 @@ export const electronPlatform: PlatformServices = {
     const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     return result.canceled ? undefined : result.filePaths[0];
   },
-  async chooseImages() {
+  async chooseFiles() {
     const owner = window();
     const options: Electron.OpenDialogOptions = {
-      title: "Add images", message: "Choose up to four images. Review them in your draft before sending.", buttonLabel: "Attach",
-      properties: ["openFile", "multiSelections"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp"] }],
+      title: "Attach files", message: "Choose files to attach. Review them in your draft before sending.", buttonLabel: "Attach",
+      properties: ["openFile", "multiSelections"],
     };
     const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     return result.canceled ? [] : result.filePaths;

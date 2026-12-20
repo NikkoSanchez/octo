@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Hand, MessageSquare } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { ArrowDown, Hand, MessageSquare, Paperclip } from "lucide-react";
 import { isProjectChat, selectedThread, useApp } from "../../state/app";
 import { useUI } from "../../state/ui";
 import { newThread } from "../../lib/workspace";
@@ -45,6 +45,7 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
   const [expanded, setExpandedSet] = useState<Set<string>>(new Set());
   const [windowFocused, setWindowFocused] = useState(document.hasFocus());
   const { scroller, content, following, resume } = useTranscriptScroll(threadID, !visible || showingTerminal, finding);
+  const drop = useFileDrop(threadID);
 
   const setExpanded = useCallback((id: string, open: boolean) => setExpandedSet((current) => {
     const next = new Set(current);
@@ -95,7 +96,8 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
   }, [thread.harness, thread.directory, info.installed, threadID]);
 
   return (
-    <div className={styles.chat}>
+    <div className={styles.chat} {...drop.handlers}>
+      {drop.over && <div className={styles.dropTarget} data-testid="file-drop-target"><Paperclip size={16} />Drop files to attach</div>}
       <div className={styles.transcriptFrame}>
         <div ref={scroller} className={styles.transcript} data-testid="transcript" tabIndex={-1}>
           <div ref={content}>
@@ -130,4 +132,32 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
       <Composer threadID={threadID} />
     </div>
   );
+}
+
+/**
+ * Files dragged from Finder onto the chat (transcript or composer) join the draft, as the composer's
+ * + button does. Only drags that carry files respond, so text and in-app drags are unaffected.
+ * Main reads each path; items that aren't files on disk arrive as "" and are reported there.
+ */
+function useFileDrop(threadID: string) {
+  const [over, setOver] = useState(false);
+  // Enter and leave fire for every child crossed; the target is left when the count returns to zero.
+  const depth = useRef(0);
+  const carriesFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  const reset = () => { depth.current = 0; setOver(false); };
+  return {
+    over,
+    handlers: {
+      onDragEnter: (e: DragEvent) => { if (!carriesFiles(e)) return; e.preventDefault(); depth.current++; setOver(true); },
+      onDragOver: (e: DragEvent) => { if (!carriesFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; },
+      onDragLeave: (e: DragEvent) => { if (!carriesFiles(e)) return; if (--depth.current <= 0) reset(); },
+      onDrop: (e: DragEvent) => {
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        reset();
+        const paths = [...e.dataTransfer.files].map((file) => window.octo.pathForFile(file));
+        if (paths.length) { run("store", "importFiles", paths, threadID); useUI.getState().focusComposer(); }
+      },
+    },
+  };
 }

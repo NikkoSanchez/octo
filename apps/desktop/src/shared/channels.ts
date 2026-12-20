@@ -6,7 +6,7 @@ export const SERVICE_ACTIONS = {
     "toggleProjectPin", "toggleProjectCollapse", "toggleProjectsSection", "toggleRecentSection", "toggleThreadPin", "renameProject",
     "renameThread", "deleteThread", "removeProject", "changeHarness", "loadModels", "loadCommands", "selectModel", "selectAgent",
     "selectReasoning", "selectPermissions", "selectCommitMessageModel", "loadCommitMessageModels", "loadUsage", "setDraftReady",
-    "pasteImage", "chooseImages", "importImages", "removeDraftImage", "removeDraftCode", "removeDraftAnnotation", "attach", "send",
+    "pasteImage", "chooseFiles", "importFiles", "removeDraftImage", "removeDraftFile", "removeDraftCode", "removeDraftAnnotation", "attach", "send",
     "removeQueued", "resumeQueue", "steerQueued", "stop", "answer", "respond", "chooseCodexExecutable", "setCodexExecutable",
     "refreshCodexVersion", "refreshClaudeAuth", "claudeSetupClosed", "setTheme", "setOpenTarget", "refreshDescriptors",
     "updatePanelTabsAction", "automaticCommitModels", "openTerminal",

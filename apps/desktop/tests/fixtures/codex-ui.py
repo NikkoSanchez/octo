@@ -63,6 +63,9 @@ for line in sys.stdin:
             emit(dict(id='question-'+active, method='item/tool/requestUserInput', params=dict(threadId=owner, turnId=active, itemId='question', questions=[dict(id='direction', header='Direction', question='Which direction?', isOther=True, options=[dict(label='North', description='Go north.'), dict(label='South', description='Go south.')])], isBlocking=True)))
         elif text == 'approval':
             emit(dict(id='approval-'+active, method='item/commandExecution/requestApproval', params=dict(threadId=owner, turnId=active, itemId='command', command='echo fixture', cwd=p['cwd'], reason='Offline fixture approval')))
+        elif '<attached_file' in text:
+            # Reports what arrived, so the smoke test can see attached contents reach the agent.
+            finish('Received %d attached files; included text: %s' % (text.count('<attached_file'), 'fixture notes' in text))
         else: finish()
     elif method == 'turn/steer':
         assert p['expectedTurnId'] == active

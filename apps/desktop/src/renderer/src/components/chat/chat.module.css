@@ -31,6 +31,7 @@
 .chip, .draftChip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .codeChip { background: color-mix(in srgb, var(--blue) 12%, transparent); }
 .annotationChip { background: color-mix(in srgb, var(--green) 12%, transparent); }
+.fileChip { background: color-mix(in srgb, var(--yellow) 14%, transparent); }
 
 .images { display: flex; gap: 10px; overflow-x: auto; }
 .images figure { display: flex; flex-direction: column; gap: 4px; margin: 0; flex: none; }
@@ -117,6 +118,14 @@
 }
 .draftChip { display: flex; align-items: center; gap: 7px; padding: 4px 4px 4px 7px; border-radius: 5px; font-size: 14px; }
 .draftChip span { flex: 1; min-width: 0; }
+.draftChip small { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* While files are dragged over the chat: an outline and a label, drawn above it without taking the drop. */
+.dropTarget {
+  position: absolute; inset: 6px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, color-mix(in srgb, var(--panel) 70%, transparent));
+  color: var(--foreground); font-size: 14px; font-weight: 500;
+}
 .compacting { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .editor {
   width: 100%; min-height: 44px; max-height: 220px; padding: 5px; border: none; outline: none; resize: none; background: none;

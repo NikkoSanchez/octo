@@ -1,6 +1,6 @@
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { HarnessRegistry, type AgentEvent, type AgentHarness, type AgentInteractionResponse } from "@octo/agents";
 import { makeImage, type AgentSettings, type ImageAttachment } from "@octo/core";
@@ -21,18 +21,21 @@ export function fixtureExecutables() {
 }
 
 export const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+/** A distinct image for the fake decoder, which checks only the PNG signature. */
+export const pngVariant = (n: number) => Buffer.concat([PNG_1x1, Buffer.from([n])]);
 
 export class FakePlatform implements PlatformServices {
   clipboard: Buffer | undefined;
   directories: string[] = [];
   async chooseDirectory() { return this.directories.shift(); }
   async chooseFile() { return undefined; }
-  async chooseImages() { return []; }
+  chosen: string[] = [];
+  async chooseFiles() { return this.chosen; }
   decodeImage(data: Buffer, name: string): ImageAttachment {
     if (!data.subarray(0, 8).equals(PNG_1x1.subarray(0, 8))) throw new Error("Could not attach this image. Use a supported image up to 30 MB, 32 megapixels, and 5 MB after PNG conversion.");
     return makeImage(data.toString("base64"), name);
   }
-  async readImageFile(): Promise<ImageAttachment> { throw new Error("unsupported"); }
+  async readImageFile(path: string): Promise<ImageAttachment> { return this.decodeImage(readFileSync(path), basename(path)); }
   async clipboardImage() { return this.clipboard; }
   systemDark() { return false; }
 }

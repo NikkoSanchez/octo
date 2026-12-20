@@ -1,7 +1,7 @@
 // The state the main process publishes to the renderer. The renderer mirrors it read-only; every
 // change goes through a command. Values are plain data so they cross IPC unchanged.
 import type { AgentBackgroundTask, AgentCommand, AgentModel, AgentUsage, ClaudeAuthStatus, CommitMessageModel, HarnessDescriptor, AgentInteraction } from "@octo/agents";
-import type { AppTheme, BrowserAnnotation, ChatMessage, CodeAttachment, HarnessID, ImageAttachment, WorkspaceArchive } from "@octo/core";
+import type { AppTheme, BrowserAnnotation, ChatMessage, CodeAttachment, FileAttachment, HarnessID, ImageAttachment, WorkspaceArchive } from "@octo/core";
 
 export interface PendingApproval {
   id: string;
@@ -17,9 +17,10 @@ export interface QueuedMessage {
   directory: string;
 }
 
-/** Draft attachments. Draft text lives in the renderer; images and captures live here so main can add them. */
+/** Draft attachments. Draft text lives in the renderer; images, files and captures live here so main can add them. */
 export interface DraftAttachments {
   images: ImageAttachment[];
+  files: FileAttachment[];
   code: CodeAttachment[];
   annotations: BrowserAnnotation[];
 }
@@ -48,7 +49,8 @@ export interface AppState {
   /** Per thread: why the CLI cannot list background work. */
   backgroundNotices: Record<string, string>;
   drafts: Record<string, DraftAttachments>;
-  importingImages: string[];
+  /** Threads whose chosen or dropped files are still being read. */
+  importingFiles: string[];
   modelCatalogs: Record<string, AgentModel[]>;
   modelErrors: Record<string, string>;
   loadingModels: string[];

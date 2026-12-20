@@ -8,6 +8,7 @@ import { normalizeUUID, isUUID } from "./ids";
 import { createPanelTabs, tabsEqual, type PanelTab, type PanelTabs } from "./panelTabs";
 import type { LineRange } from "./range";
 import type { CodeAttachment, DiffScope } from "./review";
+import type { FileAttachment } from "./fileAttachment";
 import type { ToolActivity } from "./toolActivity";
 import {
   PERMISSION_MODES, type AgentPermissionMode, type AgentSettings, type ChatMessage, type HarnessID, type ImageAttachment,
@@ -146,6 +147,17 @@ function encodeImage(i: ImageAttachment): JSONObject {
   return { id: i.id, name: i.name, pngData: i.pngBase64 };
 }
 
+function decodeFile(value: unknown): FileAttachment {
+  const o = object(value, "file");
+  return compact({
+    id: uuid(o.id, "file id"), name: string(o.name, "file name"), path: string(o.path, "file path"),
+    size: integer(o.size, "file size"), text: optionalString(o.text, "file text"),
+  });
+}
+function encodeFile(f: FileAttachment): JSONObject {
+  return compact({ id: f.id, name: f.name, path: f.path, size: f.size, text: f.text });
+}
+
 function decodeAnnotation(value: unknown): BrowserAnnotation {
   const o = object(value, "annotation");
   const rect = object(o.rect, "rect"), viewport = object(o.viewport, "viewport");
@@ -187,6 +199,7 @@ export function decodeMessage(value: unknown): ChatMessage {
     id: uuid(o.id, "message id"), role: oneOf(o.role, ROLES, "role"), text: string(o.text, "text"),
     attachments: array(o.attachments, "attachments").map(decodeAttachment),
     images: o.images === undefined || o.images === null ? [] : array(o.images, "images").map(decodeImage),
+    files: o.files === undefined || o.files === null ? [] : array(o.files, "files").map(decodeFile),
     browserAnnotations: o.browserAnnotations === undefined || o.browserAnnotations === null ? [] : array(o.browserAnnotations, "browserAnnotations").map(decodeAnnotation),
     createdAt: date(o.createdAt, "createdAt"), completedAt: optionalDate(o.completedAt, "completedAt"),
     work: o.work === undefined || o.work === null ? undefined : decodeWork(o.work),
@@ -199,6 +212,7 @@ export function decodeMessage(value: unknown): ChatMessage {
 export function encodeMessage(m: ChatMessage): JSONObject {
   return compact({
     id: m.id, role: m.role, text: m.text, attachments: m.attachments.map(encodeAttachment), images: m.images.map(encodeImage),
+    files: m.files.length === 0 ? undefined : m.files.map(encodeFile),
     browserAnnotations: m.browserAnnotations.map(encodeAnnotation), createdAt: toArchiveDate(m.createdAt),
     completedAt: m.completedAt === undefined ? undefined : toArchiveDate(m.completedAt),
     work: m.work ? encodeWork(m.work) : undefined, toolActivity: m.toolActivity ? { ...m.toolActivity } : undefined,

@@ -1,6 +1,7 @@
 import { DISTANT_PAST } from "./dates";
 import { newID } from "./ids";
 import type { BrowserAnnotation } from "./browserAnnotation";
+import type { FileAttachment } from "./fileAttachment";
 import type { ContextCompaction, ConversationUsage } from "./conversationUsage";
 import { createPanelTabs, type PanelTabs } from "./panelTabs";
 import type { CodeAttachment } from "./review";
@@ -61,6 +62,7 @@ export interface ChatMessage {
   text: string;
   attachments: CodeAttachment[];
   images: ImageAttachment[];
+  files: FileAttachment[];
   browserAnnotations: BrowserAnnotation[];
   createdAt: number;
   completedAt?: number;
@@ -76,7 +78,7 @@ export interface ChatMessage {
 }
 
 export function makeMessage(role: MessageRole, text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
-  return { id: newID(), role, text, attachments: [], images: [], browserAnnotations: [], createdAt: Date.now(), ...extra };
+  return { id: newID(), role, text, attachments: [], images: [], files: [], browserAnnotations: [], createdAt: Date.now(), ...extra };
 }
 
 export interface WorkspaceThread {

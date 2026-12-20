@@ -5,20 +5,22 @@ import {
   type AgentBackgroundOutput, type AgentEvent, type AgentHarness, type AgentInteractionResponse, type AgentModel, type CommitMessageModel, type HarnessDescriptor,
 } from "@octo/agents";
 import {
-  annotationPromptContext, attachmentPromptContext, chatsProject, createPanelTabs, harnessTitle, isAppTheme, makeMessage, makeProject,
+  annotationPromptContext, attachmentPromptContext, chatsProject, createPanelTabs, FILE_ATTACHMENT_LIMIT, FILE_TEXT_TOTAL_LIMIT, filePromptContext,
+  harnessTitle, isAppTheme, isImagePath, makeMessage, makeProject,
   makeThread, newID, orderedThreads, removeProject as removeArchiveProject, removeThread as removeArchiveThread, toolActivityText,
   usageDiffersInCounts, type AgentPermissionMode, type AgentSettings, type AppTheme, type BrowserAnnotation, type ChatMessage,
-  type CodeAttachment, type HarnessID, type ImageAttachment, type PanelTabs, type StagedChanges, type TurnWork, type WorkspaceArchive,
+  type CodeAttachment, type FileAttachment, type HarnessID, type ImageAttachment, type PanelTabs, type StagedChanges, type TurnWork, type WorkspaceArchive,
   type WorkspaceProject, type WorkspaceThread,
 } from "@octo/core";
 import { findExecutable, ProcessFailure, WorkspaceArchiveWriter, type WorkspaceStore } from "@octo/core/node";
 import { GitService } from "@octo/git";
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { Draft } from "immer";
 import type { AppState, DraftAttachments, QueuedMessage } from "../../shared/state";
 import { applyPanelTabOperation, type PanelTabOperation } from "../../shared/panelTabs";
 import { savedTarget } from "../../shared/openTargets";
 import type { PreferencesFile } from "./preferences";
+import { readFileAttachment } from "./fileAttachments";
 import { StateStore } from "./stateStore";
 
 export type UIEvent = { type: "focusComposer" } | { type: "showTerminal" } | { type: "showThread" };
@@ -26,7 +28,8 @@ export type UIEvent = { type: "focusComposer" } | { type: "showTerminal" } | { t
 export interface PlatformServices {
   chooseDirectory(options: { title: string; prompt: string }): Promise<string | undefined>;
   chooseFile(options: { title: string; prompt: string; defaultPath?: string }): Promise<string | undefined>;
-  chooseImages(): Promise<string[]>;
+  /** Any files, several at once; images among them attach with previews. */
+  chooseFiles(): Promise<string[]>;
   /** Decodes any supported image to PNG within the draft limits, or throws. */
   decodeImage(data: Buffer, name: string): ImageAttachment;
   readImageFile(path: string): Promise<ImageAttachment>;
@@ -54,7 +57,8 @@ export interface AppStoreOptions {
   timing?: { save?: number; stream?: number };
 }
 
-const EMPTY_DRAFT: DraftAttachments = { images: [], code: [], annotations: [] };
+const emptyDraft = (): DraftAttachments => ({ images: [], files: [], code: [], annotations: [] });
+const EMPTY_DRAFT = emptyDraft();
 const STREAM_BYTES = 65_536;
 const toggleIn = (list: string[], id: string, present: boolean) => {
   const index = list.indexOf(id);
@@ -62,9 +66,10 @@ const toggleIn = (list: string[], id: string, present: boolean) => {
   if (!present && index !== -1) list.splice(index, 1);
 };
 
-/** The model prompt for a queued message: its text plus captured code and browser context. */
+/** The model prompt for a queued message: its text plus attached files and captured code and browser context. */
 export function queuedPrompt(message: ChatMessage): string {
   return message.text
+    + (message.files.length === 0 ? "" : "\n\nAttached files:\n" + message.files.map(filePromptContext).join("\n\n"))
     + (message.attachments.length === 0 ? "" : "\n\nSelected code context (captured snapshots):\n" + message.attachments.map(attachmentPromptContext).join("\n\n"))
     + (message.browserAnnotations.length === 0 ? "" : "\n\nBrowser annotations (captured from the browser panel):\n" + message.browserAnnotations.map(annotationPromptContext).join("\n\n"));
 }
@@ -125,7 +130,7 @@ export class AppStore {
       descriptors: [], commitMessageModel: parseCommitModel(this.preferences.get("commitMessageModel") ?? ""),
       running: [], stopping: [], queued: {}, steering: {}, queueErrors: {}, pausedQueues: [], approvals: {}, interactions: {},
       backgroundTasks: {}, backgroundNotices: {},
-      drafts: {}, importingImages: [], modelCatalogs: {}, modelErrors: {}, loadingModels: [], commandCatalogs: {}, commandErrors: {},
+      drafts: {}, importingFiles: [], modelCatalogs: {}, modelErrors: {}, loadingModels: [], commandCatalogs: {}, commandErrors: {},
       loadingCommands: [], checkingClaudeAuth: false, usageSnapshots: {}, usageErrors: {}, loadingUsage: [],
       openTarget: savedTarget(this.preferences.get("openTarget")),
     });
@@ -454,7 +459,7 @@ export class AppStore {
 
   private hasDraft(id: string): boolean {
     const draft = this.s.drafts[id];
-    return this.readyDrafts.has(id) || (draft !== undefined && (draft.images.length > 0 || draft.code.length > 0 || draft.annotations.length > 0));
+    return this.readyDrafts.has(id) || (draft !== undefined && (draft.images.length > 0 || draft.files.length > 0 || draft.code.length > 0 || draft.annotations.length > 0));
   }
 
   async newThread(options: { harness?: HarnessID; projectID?: string } = {}): Promise<void> {
@@ -710,7 +715,7 @@ export class AppStore {
 
   private updateDraft(id: string, change: (draft: Draft<DraftAttachments>) => void): void {
     this.state.update((d) => {
-      d.drafts[id] ??= { images: [], code: [], annotations: [] };
+      d.drafts[id] ??= emptyDraft();
       change(d.drafts[id]);
     });
   }
@@ -724,11 +729,29 @@ export class AppStore {
     else this.readyDrafts.delete(id);
   }
 
-  private canAttachImage(threadID: string): boolean {
+  /** Why another image can't join this draft, if it can't. */
+  private imageProblem(threadID: string, image?: ImageAttachment): string | undefined {
     const owner = this.findThread(threadID);
-    if (!owner) return false;
-    if (!this.supportsImages(owner.harness)) { this.setError("Image attachments are unavailable with this provider."); return false; }
-    if (this.draft(threadID).images.length >= 4) { this.setError("You can attach up to four images per message."); return false; }
+    if (!owner) return "This chat no longer exists.";
+    if (!this.supportsImages(owner.harness)) return "Image attachments are unavailable with this provider.";
+    const images = this.draft(threadID).images;
+    if (image && images.some((i) => i.pngBase64 === image.pngBase64)) return "This image is already attached.";
+    if (images.length >= 4) return "You can attach up to four images per message.";
+    return undefined;
+  }
+
+  private canAttachImage(threadID: string): boolean {
+    if (!this.findThread(threadID)) return false;
+    const problem = this.imageProblem(threadID);
+    if (problem) this.setError(problem);
+    return problem === undefined;
+  }
+
+  /** Adds a decoded image unless the draft can't take it, reporting why. */
+  private addDraftImage(threadID: string, image: ImageAttachment): boolean {
+    const problem = this.imageProblem(threadID, image);
+    if (problem) { this.setError(problem); return false; }
+    this.updateDraft(threadID, (d) => { d.images.push(image); });
     return true;
   }
 
@@ -737,38 +760,73 @@ export class AppStore {
     const data = await this.platform.clipboardImage();
     if (!data) return false;
     if (!this.canAttachImage(threadID)) return true;
-    try {
-      const image = this.platform.decodeImage(data, "Screenshot");
-      this.updateDraft(threadID, (d) => { d.images.push(image); });
-    } catch (error) { this.setError((error as Error).message); }
+    try { this.addDraftImage(threadID, this.platform.decodeImage(data, "Screenshot")); }
+    catch (error) { this.setError((error as Error).message); }
     return true;
   }
 
-  async chooseImages(threadID: string): Promise<void> {
-    if (this.s.importingImages.includes(threadID) || !this.canAttachImage(threadID)) return;
-    const paths = await this.platform.chooseImages();
-    await this.importImages(paths, threadID);
+  async chooseFiles(threadID: string): Promise<void> {
+    if (this.s.importingFiles.includes(threadID) || !this.findThread(threadID)) return;
+    await this.importFiles(await this.platform.chooseFiles(), threadID);
   }
 
-  async importImages(paths: string[], threadID: string): Promise<void> {
-    if (paths.length === 0 || this.s.importingImages.includes(threadID) || !this.canAttachImage(threadID)) return;
-    if (paths.length + this.draft(threadID).images.length > 4) { this.setError("You can attach up to four images per message. Choose fewer files."); return; }
-    this.state.update((d) => { toggleIn(d.importingImages, threadID, true); });
+  /**
+   * Adds files chosen in the picker or dropped on the chat to the draft; never sends. Images are
+   * decoded with previews; other files are read by `readFileAttachment`. Files that can't be added
+   * (duplicates, limits, unreadable) are reported together after the rest attach.
+   */
+  async importFiles(paths: string[], threadID: string): Promise<void> {
+    if (!Array.isArray(paths) || paths.length === 0 || !this.findThread(threadID)) return;
+    if (this.s.importingFiles.includes(threadID)) { this.setError("Octo is still attaching files to this message. Try again when it finishes."); return; }
+    const problems = new Set<string>();
+    const seen = new Set<string>();
+    this.state.update((d) => { toggleIn(d.importingFiles, threadID, true); });
     try {
       for (const path of paths) {
-        let image: ImageAttachment;
-        try { image = await this.platform.readImageFile(path); }
-        catch (error) { this.setError(`${basename(path)}: ${(error as Error).message}`); continue; }
-        // Navigation, deletion and provider changes may occur while decoding.
-        if (!this.canAttachImage(threadID)) return;
-        this.updateDraft(threadID, (d) => { d.images.push(image); });
+        if (typeof path !== "string" || !isAbsolute(path)) { problems.add("Only files on disk can be attached. Save the item as a file first."); continue; }
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const name = basename(path);
+        if (isImagePath(path)) {
+          const before = this.imageProblem(threadID);
+          if (before) { problems.add(before); continue; }
+          let image: ImageAttachment;
+          try { image = await this.platform.readImageFile(path); }
+          catch (error) { problems.add(`${name}: ${(error as Error).message}`); continue; }
+          // Navigation, deletion and provider changes may occur while decoding.
+          if (!this.findThread(threadID)) return;
+          const problem = this.imageProblem(threadID, image);
+          if (problem) { problems.add(problem === "This image is already attached." ? `${name} is already attached.` : problem); continue; }
+          this.updateDraft(threadID, (d) => { d.images.push(image); });
+          continue;
+        }
+        const problem = this.fileProblem(threadID, path);
+        if (problem) { problems.add(problem); continue; }
+        const included = this.draft(threadID).files.reduce((total, f) => total + (f.text === undefined ? 0 : f.size), 0);
+        let file: FileAttachment;
+        try { file = await readFileAttachment(path, FILE_TEXT_TOTAL_LIMIT - included); }
+        catch (error) { problems.add((error as Error).message); continue; }
+        if (!this.findThread(threadID)) return;
+        const after = this.fileProblem(threadID, path);
+        if (after) { problems.add(after); continue; }
+        this.updateDraft(threadID, (d) => { d.files.push(file); });
       }
     } finally {
-      this.state.update((d) => { toggleIn(d.importingImages, threadID, false); });
+      this.state.update((d) => { toggleIn(d.importingFiles, threadID, false); });
+      if (problems.size === 1) this.setError([...problems][0]);
+      else if (problems.size > 1) this.setError(`Some files were not attached:\n${[...problems].map((p) => `• ${p}`).join("\n")}`);
     }
   }
 
+  private fileProblem(threadID: string, path: string): string | undefined {
+    const files = this.draft(threadID).files;
+    if (files.some((f) => f.path === path)) return `${basename(path)} is already attached.`;
+    if (files.length >= FILE_ATTACHMENT_LIMIT) return `You can attach up to ${FILE_ATTACHMENT_LIMIT} files per message, plus four images.`;
+    return undefined;
+  }
+
   removeDraftImage(threadID: string, id: string): void { this.updateDraft(threadID, (d) => { d.images = d.images.filter((i) => i.id !== id); }); }
+  removeDraftFile(threadID: string, id: string): void { this.updateDraft(threadID, (d) => { d.files = d.files.filter((f) => f.id !== id); }); }
   removeDraftCode(threadID: string, id: string): void { this.updateDraft(threadID, (d) => { d.code = d.code.filter((i) => i.id !== id); }); }
   removeDraftAnnotation(threadID: string, id: string): void { this.updateDraft(threadID, (d) => { d.annotations = d.annotations.filter((i) => i.id !== id); }); }
 
@@ -807,9 +865,7 @@ export class AppStore {
     const thread = this.thread;
     if (!thread || !this.canAttachImage(thread.id)) return;
     try {
-      const image = this.platform.decodeImage(data, "Browser");
-      this.updateDraft(thread.id, (d) => { d.images.push(image); });
-      this.ui({ type: "focusComposer" });
+      if (this.addDraftImage(thread.id, this.platform.decodeImage(data, "Browser"))) this.ui({ type: "focusComposer" });
     } catch (error) { this.setError((error as Error).message); }
   }
 
@@ -832,7 +888,8 @@ export class AppStore {
   // MARK: Sending
 
   canSend(threadID: string, text: string): boolean {
-    return !this.s.importingImages.includes(threadID) && (text.trim().length > 0 || this.draft(threadID).images.length > 0);
+    const draft = this.draft(threadID);
+    return !this.s.importingFiles.includes(threadID) && (text.trim().length > 0 || draft.images.length > 0 || draft.files.length > 0);
   }
 
   private validateMessage(thread: WorkspaceThread, images: ImageAttachment[]): string | undefined {
@@ -868,11 +925,11 @@ export class AppStore {
     const failure = this.validateMessage(thread, draft.images);
     if (failure) { this.setError(failure); return false; }
     if ((this.s.queued[threadID]?.length ?? 0) >= 20) { this.setError("You can queue up to 20 messages per chat."); return false; }
-    const message = makeMessage("user", rawText.trim(), { attachments: [...draft.code], images: [...draft.images], browserAnnotations: [...draft.annotations] });
+    const message = makeMessage("user", rawText.trim(), { attachments: [...draft.code], images: [...draft.images], files: [...draft.files], browserAnnotations: [...draft.annotations] });
     const queued: QueuedMessage = { id: message.id, message, harness: thread.harness, directory: thread.workingDirectory };
     this.readyDrafts.delete(threadID);
     this.state.update((d) => {
-      d.drafts[threadID] = { images: [], code: [], annotations: [] };
+      d.drafts[threadID] = emptyDraft();
       if (!d.running.includes(threadID) && (d.queued[threadID] ?? []).length === 0) toggleIn(d.pausedQueues, threadID, false);
       (d.queued[threadID] ??= []).push(queued as Draft<QueuedMessage>);
     });

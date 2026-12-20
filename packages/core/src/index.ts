@@ -6,6 +6,7 @@ export * from "./text";
 export * from "./dates";
 export * from "./range";
 export * from "./workspace";
+export * from "./fileAttachment";
 export * from "./toolActivity";
 export * from "./conversationUsage";
 export * from "./browserAnnotation";

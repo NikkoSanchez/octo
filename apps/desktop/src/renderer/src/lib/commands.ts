@@ -52,7 +52,8 @@ export function commands(): Command[] {
   const terminalShowing = ui.showingTerminal && hasProject;
   const tabShowing = terminalShowing && !!terminalTab;
   const draftText = thread ? ui.drafts[thread.id] ?? "" : "";
-  const canSend = !!thread && state.canSave && !state.importingImages.includes(thread.id) && (!!draftText.trim() || !!state.drafts[thread.id]?.images.length);
+  const draftAttachments = thread ? state.drafts[thread.id] : undefined;
+  const canSend = !!thread && state.canSave && !state.importingFiles.includes(thread.id) && (!!draftText.trim() || !!draftAttachments?.images.length || !!draftAttachments?.files.length);
   const target = preferredTarget(state.openTarget);
   const terminalCommand = (id: string, title: string, accelerator: string | undefined, action: () => void, enabled = tabShowing): Command =>
     ({ id, title, group: "Terminal", accelerator, enabled, terminalRequired: true, action });
@@ -203,6 +204,10 @@ export function commands(): Command[] {
     for (const annotation of draft?.annotations ?? []) {
       result.push({ id: `removeAnnotation-${annotation.id}`, title: `Remove Browser Annotation: ${annotationLabel(annotation)}`, group: "Draft", enabled: true,
         action: () => run("store", "removeDraftAnnotation", thread.id, annotation.id) });
+    }
+    for (const file of draft?.files ?? []) {
+      result.push({ id: `removeFile-${file.id}`, title: `Remove File: ${file.name}`, group: "Draft", enabled: true,
+        action: () => run("store", "removeDraftFile", thread.id, file.id) });
     }
     for (const image of draft?.images ?? []) {
       result.push({ id: `removeImage-${image.id}`, title: `Remove Screenshot: ${image.name}`, group: "Draft", enabled: true,

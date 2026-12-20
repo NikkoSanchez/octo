@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import { EVENT_CHANNELS, SERVICE_ACTIONS } from "../shared/channels";
 
 const services = SERVICE_ACTIONS as Record<string, readonly string[]>;
@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld("octo", {
     const handler = (_event: IpcRendererEvent, payload: unknown) => listener(payload);
     ipcRenderer.on(channel, handler);
     return () => { ipcRenderer.removeListener(channel, handler); };
+  },
+  // A dropped file's path on disk, or "" for items that aren't files (an image dragged from a page).
+  // The path only names the file; main reads it when the renderer asks to attach it.
+  pathForFile(file: File) {
+    try { return webUtils.getPathForFile(file); } catch { return ""; }
   },
   platform: process.platform,
 });

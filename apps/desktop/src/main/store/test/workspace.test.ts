@@ -8,7 +8,7 @@ import {
 import type { AgentModel } from "@octo/agents";
 import { WorkspaceStore } from "@octo/core/node";
 import { PreferencesFile } from "../preferences";
-import { makeStore, PNG_1x1, removeRoot, settle, temporaryRoot } from "./fixtures";
+import { makeStore, PNG_1x1, pngVariant, removeRoot, settle, temporaryRoot } from "./fixtures";
 
 const roots: string[] = [];
 const root = () => { const r = temporaryRoot(); roots.push(r); return r; };
@@ -174,12 +174,17 @@ describe("AppStore workspace", () => {
     expect(await store.pasteImage(thread.id)).toBe(true);
     expect(store.draft(thread.id).images.length).toBe(1);
     expect(store.draft(thread.id).images[0].pngBase64).toBe(captured);
-    await store.changeHarness("claude");
+    // The same screenshot twice is reported, not added again.
     platform.clipboard = PNG_1x1;
+    expect(await store.pasteImage(thread.id)).toBe(true);
+    expect(store.draft(thread.id).images.length).toBe(1);
+    expect(store.s.error).toBe("This image is already attached.");
+    await store.changeHarness("claude");
+    platform.clipboard = pngVariant(1);
     expect(await store.pasteImage(thread.id)).toBe(true);
     expect(store.draft(thread.id).images.length).toBe(2);
     await store.changeHarness("codex");
-    for (let i = 0; i < 5; i++) await store.pasteImage(thread.id);
+    for (let i = 2; i < 7; i++) { platform.clipboard = pngVariant(i); await store.pasteImage(thread.id); }
     expect(store.draft(thread.id).images.length).toBe(4);
     await store.newThread();
     expect(store.thread?.id).toBe(thread.id);
@@ -251,7 +256,7 @@ describe("AppStore workspace", () => {
     const thread = makeThread({ workingDirectory: directory });
     const project = makeProject({ name: "Test", rootPath: directory, threads: [thread] });
     store.replaceArchive(makeArchive({ projects: [project], selectedProjectID: project.id, selectedThreadID: thread.id }));
-    store.state.update((d) => { d.drafts[thread.id] = { images: [], code: [], annotations: [] }; });
+    store.state.update((d) => { d.drafts[thread.id] = { images: [], files: [], code: [], annotations: [] }; });
     store.beginWork(thread.id);
     store.deleteThread(thread.id, project.id);
     store.removeProject(project.id);

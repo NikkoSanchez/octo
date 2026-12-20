@@ -45,5 +45,7 @@ export type CallResult<S extends ServiceName, A extends keyof Services[S]> = Ser
 export interface OctoBridge {
   call<S extends ServiceName, A extends keyof Services[S] & string>(service: S, action: A, ...args: CallArgs<S, A>): Promise<CallResult<S, A>>;
   on<K extends EventName>(channel: K, listener: (payload: Events[K]) => void): () => void;
+  /** The path of a file dropped on the window, or "" when the item is not a file on disk. */
+  pathForFile(file: File): string;
   platform: string;
 }

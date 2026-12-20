@@ -23,7 +23,7 @@ describe("Message queue", () => {
     const image = makeImage(Buffer.from("image").toString("base64"), "fixture");
     const context = makeSnapshot({ projectID: store.project!.id, workingDirectory: store.thread!.workingDirectory, path: "file.swift", scope: "file", baseRevision: "fixture", lines: [] });
     const attachment = new SourceDocument("let value = 42\n", context).attachment({ location: 0, length: 14 })!;
-    store.state.update((d) => { d.drafts[id] = { images: [image], code: [attachment], annotations: [] }; });
+    store.state.update((d) => { d.drafts[id] = { images: [image], files: [], code: [attachment], annotations: [] }; });
     await store.send(id, "Second");
     await store.send(id, "Third");
     expect(harness.sent).toEqual(["First"]);

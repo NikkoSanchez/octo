@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchApp } from "./fixtures";
 const modifier = process.platform === "darwin" ? "Meta" : "Control";
@@ -49,6 +50,45 @@ test("chat navigation retains drafts, supports IME and list editing, and searche
     await page.screenshot({ path: test.info().outputPath("compact.png") });
     expect(errors).toEqual([]);
   } finally { await close(); }
+});
+test("attaches files from the picker and by dropping them, and sends their contents to the agent", async () => {
+  const { app, page, close } = await launchFixture();
+  const errors: string[] = []; page.on("pageerror", (e) => errors.push(e.message));
+  const folder = mkdtempSync(join(tmpdir(), "octo-files-"));
+  try {
+    const notes = join(folder, "notes.md"), data = join(folder, "data.bin");
+    writeFileSync(notes, "fixture notes"); writeFileSync(data, Buffer.from([0, 1, 2]));
+    // The native open panel is outside the page; answer it as a user would.
+    const choose = (paths: string[]) => app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as unknown as typeof dialog.showOpenDialog;
+    }, paths);
+    const attach = page.getByRole("button", { name: "Attach files", exact: true });
+    await choose([notes, data]); await attach.click();
+    await expect(page.getByRole("button", { name: "Remove notes.md", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove data.bin", exact: true })).toBeVisible();
+    await expect(page.getByText("3 B · by path", { exact: true })).toBeVisible();
+    await choose([notes]); await attach.click();
+    await expect(page.getByText("notes.md is already attached.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "OK", exact: true }).click();
+
+    // Dragging files over the chat shows the drop target. An item that isn't a file on disk is explained, not attached.
+    const transcript = page.getByTestId("transcript");
+    const transfer = await page.evaluateHandle(() => { const t = new DataTransfer(); t.items.add(new File(["x"], "clip.txt", { type: "text/plain" })); return t; });
+    await transcript.dispatchEvent("dragenter", { dataTransfer: transfer });
+    await expect(page.getByTestId("file-drop-target")).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("file-drop.png") });
+    await transcript.dispatchEvent("drop", { dataTransfer: transfer });
+    await expect(page.getByTestId("file-drop-target")).toBeHidden();
+    await expect(page.getByText("Only files on disk can be attached. Save the item as a file first.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "OK", exact: true }).click();
+
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    await editor.fill("read these"); await editor.press("Enter");
+    await expect(transcript).toContainText("Received 2 attached files; included text: True");
+    await expect(transcript).toContainText("notes.md");
+    await expect(page.getByRole("button", { name: "Remove notes.md", exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); rmSync(folder, { recursive: true, force: true }); }
 });
 test("follow-ups queue, stop pauses delivery, and an explicit action resumes", async () => {
   const { page, close } = await launchFixture();

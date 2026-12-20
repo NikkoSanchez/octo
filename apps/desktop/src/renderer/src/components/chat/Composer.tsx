@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Braces, ListPlus, MousePointerClick, Plus, RefreshCw, Square, X } from "lucide-react";
-import { annotationLabel, annotationPromptContext, attachmentLabel, attachmentPromptContext, durationLabel, harnessTitle, MarkdownListEditing } from "@octo/core";
+import { ArrowUp, Braces, File as FileIcon, FileText, ListPlus, MousePointerClick, Plus, RefreshCw, Square, X } from "lucide-react";
+import {
+  annotationLabel, annotationPromptContext, attachmentLabel, attachmentPromptContext, byteCountLabel, durationLabel, fileAttachmentDetail, harnessTitle,
+  MarkdownListEditing, type FileAttachment,
+} from "@octo/core";
 import { isProjectChat, useApp } from "../../state/app";
 import { useUI } from "../../state/ui";
 import { insertCommand, slashToken } from "../../lib/slashCommands";
@@ -25,7 +28,7 @@ export function Composer({ threadID }: { threadID: string }) {
     const descriptor = s.descriptors.find((d) => d.id === thread.harness);
     return {
       running: s.running.includes(threadID), stopping: s.stopping.includes(threadID), canSave: s.canSave, projectChat: isProjectChat(s),
-      draft: s.drafts[threadID], importing: s.importingImages.includes(threadID), descriptor,
+      draft: s.drafts[threadID], importing: s.importingFiles.includes(threadID), descriptor,
       catalog: s.modelCatalogs[key], modelError: s.modelErrors[key], claudeSignedOut: thread.harness === "claude" && s.claudeAuth?.loggedIn === false,
     };
   });
@@ -34,8 +37,8 @@ export function Composer({ threadID }: { threadID: string }) {
   const [sending, setSending] = useState(false);
 
   const images = data.draft?.images ?? [];
-  const canAddImages = !!data.descriptor?.supportsImages && !data.importing && images.length < 4;
-  const canSend = data.canSave && !data.importing && !sending && (!!text.trim() || images.length > 0);
+  const files = data.draft?.files ?? [];
+  const canSend = data.canSave && !data.importing && !sending && (!!text.trim() || images.length > 0 || files.length > 0);
 
   const send = async () => {
     if (!canSend) return;
@@ -75,13 +78,14 @@ export function Composer({ threadID }: { threadID: string }) {
             <HoverButton aria-label="Remove annotation" help="Remove annotation" onClick={() => run("store", "removeDraftAnnotation", threadID, annotation.id)}><X size={13} /></HoverButton>
           </div>
         ))}
+        {files.map((file) => <DraftFile key={file.id} file={file} remove={() => run("store", "removeDraftFile", threadID, file.id)} />)}
         {images.length > 0 && <ImageStrip images={images} remove={(id) => run("store", "removeDraftImage", threadID, id)} />}
         {thread.compaction?.state === "compacting" && <Compacting startedAt={thread.compaction.startedAt} />}
         <DraftEditor threadID={threadID} text={text} running={data.running} projectChat={data.projectChat} disabled={!data.canSave} onSend={() => void send()} />
         <div className={styles.controls}>
-          <HoverButton aria-label="Add images" help={data.descriptor?.supportsImages ? "Add images" : "Images are unavailable with this provider"}
-            disabled={!canAddImages} onClick={() => run("store", "chooseImages", threadID)}><Plus size={16} /></HoverButton>
-          {data.importing && <Spinner label="Loading images" />}
+          <HoverButton aria-label="Attach files" help="Attach files or images (or drop them on the chat)"
+            disabled={data.importing} onClick={() => run("store", "chooseFiles", threadID)}><Plus size={16} /></HoverButton>
+          {data.importing && <Spinner label="Attaching files" />}
           <AgentControls threadID={threadID} />
           <span className={styles.spacer} />
           <ContextUsage usage={thread.usage} compaction={thread.compaction} provider={harnessTitle(thread.harness)}
@@ -99,6 +103,19 @@ export function Composer({ threadID }: { threadID: string }) {
         {data.claudeSignedOut && <small className={styles.notice2}>Claude is signed out. Open Settings → Agents → Open CLI sign-in.</small>}
         {!data.descriptor?.executable && <small className={styles.notice2}>{harnessTitle(thread.harness)} CLI was not found. Install it, or choose an installation in Settings → Agents.</small>}
       </div>
+    </div>
+  );
+}
+
+/** A file in the draft. The tooltip says whether its contents travel with the message or only its path. */
+function DraftFile({ file, remove }: { file: FileAttachment; remove: () => void }) {
+  const included = file.text !== undefined;
+  return (
+    <div className={cx(styles.draftChip, styles.fileChip)} title={`${file.path}\n${fileAttachmentDetail(file)}`}>
+      {included ? <FileText size={14} /> : <FileIcon size={14} />}
+      <span>{file.name}</span>
+      <small>{byteCountLabel(file.size)}{included ? "" : " · by path"}</small>
+      <HoverButton aria-label={`Remove ${file.name}`} help="Remove file" onClick={remove}><X size={13} /></HoverButton>
     </div>
   );
 }
@@ -250,9 +267,12 @@ function QueuedMessages({ threadID }: { threadID: string }) {
           return (
             <div key={queued.id} className={styles.queued}>
               <div className={styles.queuedText}>
-                <span title={message.text}>{message.text || "Image message"}</span>
-                {(message.images.length > 0 || message.attachments.length > 0 || message.browserAnnotations.length > 0) && (
-                  <small>{message.images.length} images · {message.attachments.length} code selections{message.browserAnnotations.length ? ` · ${message.browserAnnotations.length} annotations` : ""}</small>
+                <span title={message.text}>{message.text || (message.files.length ? "File message" : "Image message")}</span>
+                {(message.images.length > 0 || message.files.length > 0 || message.attachments.length > 0 || message.browserAnnotations.length > 0) && (
+                  <small>{[
+                    message.images.length && `${message.images.length} images`, message.files.length && `${message.files.length} files`,
+                    message.attachments.length && `${message.attachments.length} code selections`, message.browserAnnotations.length && `${message.browserAnnotations.length} annotations`,
+                  ].filter(Boolean).join(" · ")}</small>
                 )}
                 {data.errors[queued.id] && <small className={styles.errorText}>{data.errors[queued.id]}</small>}
               </div>

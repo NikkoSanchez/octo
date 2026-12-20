@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Copy, MousePointerClick, Braces, SquareTerminal } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, File as FileIcon, FileText, MousePointerClick, Braces, SquareTerminal } from "lucide-react";
 import {
-  annotationLabel, annotationPromptContext, attachmentLabel, chatTurns, durationLabel, groupSummary, turnBody, turnLiveStatus, turnUser, turnWorkLabel,
+  annotationLabel, annotationPromptContext, attachmentLabel, chatTurns, fileAttachmentDetail, durationLabel, groupSummary, turnBody, turnLiveStatus, turnUser, turnWorkLabel,
   type ChatMessage, type ChatTurn, type ImageAttachment,
 } from "@octo/core";
 import { run } from "../../bridge";
@@ -120,6 +120,11 @@ const MessageView = memo(function MessageView({ message: m, footer, current }: {
           ? <Markdown text={m.text} />
           : m.text && <div className={cx(styles.plainText, styles[m.role])}><Highlighted text={m.text} /></div>}
         {m.images.length > 0 && <ImageStrip images={m.images} />}
+        {m.files.map((f) => (
+          <span key={f.id} className={cx(styles.chip, styles.fileChip)} title={`${f.path}\n${fileAttachmentDetail(f)}`}>
+            {f.text !== undefined ? <FileText size={12} /> : <FileIcon size={12} />}{f.name}
+          </span>
+        ))}
         {m.attachments.map((a) => <span key={a.id} className={cx(styles.chip, styles.codeChip)}><Braces size={12} />{attachmentLabel(a)}</span>)}
         {m.browserAnnotations.map((a) => <span key={a.id} className={cx(styles.chip, styles.annotationChip)} title={annotationPromptContext(a)}><MousePointerClick size={12} />{annotationLabel(a)}</span>)}
       </div>

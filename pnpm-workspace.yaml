@@ -11,3 +11,12 @@ allowBuilds:
   node-pty: true
   # Windows installer tooling, never needed on macOS.
   electron-winstaller: false
+
+# Security floors for transitive build tooling (electron-builder). Keys match only the
+# vulnerable ranges, so these drop out once upstream moves past them.
+overrides:
+  "cross-spawn@>=7.0.0 <7.1.1": 7.1.2 # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f
+  "tar@>=7.0.0 <7.5.24": 7.5.24 # GHSA-ph3c-p786-j4rp
+  "semver@>=7.0.0 <7.8.6": 7.8.6 # GHSA-rfgr-cjwv-66j6
+  "semver@>=6.0.0 <6.3.2": 6.3.2 # GHSA-rfgr-cjwv-66j6
+  "semver@<5.7.3": 5.7.3 # GHSA-rfgr-cjwv-66j6

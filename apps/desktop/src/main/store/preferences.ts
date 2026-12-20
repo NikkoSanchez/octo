@@ -12,6 +12,7 @@ export interface Preferences {
   sidebarWidth?: number;
   diffLayout?: string;
   usageRange?: string;
+  notifications?: string;
 }
 
 export class PreferencesFile {

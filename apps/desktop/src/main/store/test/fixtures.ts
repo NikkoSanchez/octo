@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { HarnessRegistry, type AgentEvent, type AgentHarness, type AgentInteractionResponse } from "@octo/agents";
 import { makeImage, type AgentSettings, type ImageAttachment } from "@octo/core";
 import { WorkspaceStore } from "@octo/core/node";
-import { AppStore, type PlatformServices, type UIEvent } from "../appStore";
+import { AppStore, type PlatformServices, type StoreHooks, type UIEvent } from "../appStore";
 import { PreferencesFile } from "../preferences";
 
 export function temporaryRoot(): string {
@@ -60,13 +60,14 @@ export class QueueHarness implements AgentHarness {
   shutdown() { this.steering?.reject(new Error("cancelled")); this.steering = undefined; }
 }
 
-export async function makeStore(root: string, options: { harness?: AgentHarness; real?: boolean } = {}) {
+export async function makeStore(root: string, options: { harness?: AgentHarness; real?: boolean; hooks?: Partial<StoreHooks> } = {}) {
   const storage = new WorkspaceStore(join(root, "data", "workspace.json"));
   const platform = new FakePlatform();
   const events: UIEvent[] = [];
   const store = new AppStore({
     storage, preferences: new PreferencesFile(join(root)), platform, ui: (e) => events.push(e),
     ...(options.harness ? { harnessFactory: () => options.harness! } : {}),
+    hooks: options.hooks,
     titleGenerator: async () => undefined,
     resolveExecutables: options.real ? undefined : fixtureExecutables,
     timing: { save: 10_000, stream: 33 },

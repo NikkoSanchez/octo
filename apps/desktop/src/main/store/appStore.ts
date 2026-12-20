@@ -7,16 +7,16 @@ import {
 import {
   annotationPromptContext, attachmentPromptContext, chatsProject, createPanelTabs, FILE_ATTACHMENT_LIMIT, FILE_TEXT_TOTAL_LIMIT, filePromptContext,
   harnessTitle, isAppTheme, isImagePath, makeMessage, makeProject,
-  makeThread, newID, orderedThreads, removeProject as removeArchiveProject, removeThread as removeArchiveThread, toolActivityText,
+  makeThread, newID, orderedThreads, removeProject as removeArchiveProject, removeThread as removeArchiveThread, toolActivityText, workStepText,
   usageDiffersInCounts, type AgentPermissionMode, type AgentSettings, type AppTheme, type BrowserAnnotation, type ChatMessage,
-  type CodeAttachment, type FileAttachment, type HarnessID, type ImageAttachment, type PanelTabs, type StagedChanges, type TurnWork, type WorkspaceArchive,
+  type ChangedFile as StepFile, type CodeAttachment, type FileAttachment, type HarnessID, type ImageAttachment, type PanelTabs, type StagedChanges, type TurnWork, type WorkspaceArchive,
   type WorkspaceProject, type WorkspaceThread,
 } from "@octo/core";
 import { findExecutable, ProcessFailure, WorkspaceArchiveWriter, type WorkspaceStore } from "@octo/core/node";
 import { GitService } from "@octo/git";
 import { basename, isAbsolute } from "node:path";
 import type { Draft } from "immer";
-import type { AppState, DraftAttachments, QueuedMessage } from "../../shared/state";
+import type { AppState, DraftAttachments, NotificationMode, QueuedMessage } from "../../shared/state";
 import { applyPanelTabOperation, type PanelTabOperation } from "../../shared/panelTabs";
 import { savedTarget } from "../../shared/openTargets";
 import type { PreferencesFile } from "./preferences";
@@ -24,6 +24,14 @@ import { readFileAttachment } from "./fileAttachments";
 import { StateStore } from "./stateStore";
 
 export type UIEvent = { type: "focusComposer" } | { type: "showTerminal" } | { type: "showThread" };
+
+/** Something a thread needs the user to know while they may be looking elsewhere. */
+export interface AttentionEvent {
+  threadID: string;
+  kind: "finished" | "failed" | "approval" | "question";
+  title: string;
+  body: string;
+}
 
 export interface PlatformServices {
   chooseDirectory(options: { title: string; prompt: string }): Promise<string | undefined>;
@@ -41,6 +49,11 @@ export interface StoreHooks {
   terminalTabCount(projectID: string): number;
   closeBrowser(id: string): void;
   applyTerminalTheme(theme: AppTheme): void;
+  /** Writes a tree of the checkout's working tree on its Git queue; undefined when it isn't a checkout. */
+  snapshotCheckout(root: string): Promise<string | undefined>;
+  /** Files that differ between two snapshot trees, on the checkout's Git queue. */
+  compareSnapshots(root: string, before: string, after: string): Promise<StepFile[]>;
+  attention(event: AttentionEvent): void;
 }
 
 export interface AppStoreOptions {
@@ -57,6 +70,7 @@ export interface AppStoreOptions {
   timing?: { save?: number; stream?: number };
 }
 
+const notificationMode = (value: unknown): NotificationMode => (value === "off" || value === "always" ? value : "background");
 const emptyDraft = (): DraftAttachments => ({ images: [], files: [], code: [], annotations: [] });
 const EMPTY_DRAFT = emptyDraft();
 const STREAM_BYTES = 65_536;
@@ -95,7 +109,9 @@ export class AppStore {
   private readonly streamDelay: number;
   private resolved: { descriptors: HarnessDescriptor[]; codex: string | undefined } | undefined;
   private harnesses = new Map<string, AgentHarness>();
-  private approvalResponders = new Map<string, (allow: boolean) => void>();
+  private approvalResponders = new Map<string, (allow: boolean, reply?: string) => void>();
+  /** Per running turn: its user message and the snapshot taken as it began. */
+  private turnSnapshots = new Map<string, { messageID: string; root: string; before: Promise<string | undefined> }>();
   private turnClocks = new Map<string, number>();
   private runIDs = new Map<string, string>();
   private titleRequests = new Map<string, string>();
@@ -114,7 +130,11 @@ export class AppStore {
     this.writer = new WorkspaceArchiveWriter(options.storage);
     this.preferences = options.preferences;
     this.platform = options.platform;
-    this.hooks = { terminalTabCount: () => 0, closeBrowser: () => {}, applyTerminalTheme: () => {}, ...options.hooks };
+    this.hooks = {
+      terminalTabCount: () => 0, closeBrowser: () => {}, applyTerminalTheme: () => {},
+      snapshotCheckout: async () => undefined, compareSnapshots: async () => [], attention: () => {},
+      ...options.hooks,
+    };
     this.ui = options.ui ?? (() => {});
     this.harnessFactory = options.harnessFactory ?? ((id, codex) => HarnessRegistry.make(id, codex));
     this.titleGenerator = options.titleGenerator ?? ((id, text, codex) => defaultTitleGenerator(id, text, codex));
@@ -133,6 +153,7 @@ export class AppStore {
       drafts: {}, importingFiles: [], modelCatalogs: {}, modelErrors: {}, loadingModels: [], commandCatalogs: {}, commandErrors: {},
       loadingCommands: [], checkingClaudeAuth: false, usageSnapshots: {}, usageErrors: {}, loadingUsage: [],
       openTarget: savedTarget(this.preferences.get("openTarget")),
+      notifications: notificationMode(this.preferences.get("notifications")),
     });
   }
 
@@ -167,6 +188,7 @@ export class AppStore {
           if (thread.lastCompaction?.state === "compacting") { thread.lastCompaction.state = "interrupted"; thread.lastCompaction.endedAt = Date.now(); }
           for (const message of thread.messages) {
             if (message.toolActivity?.state === "running") { message.toolActivity.state = "interrupted"; message.text = toolActivityText(message.toolActivity); }
+            if (message.step?.state === "running") { message.step.state = "interrupted"; message.text = workStepText(message.step); }
           }
         }
       });
@@ -371,6 +393,12 @@ export class AppStore {
 
   setSystemDark(dark: boolean): void {
     if (this.s.systemDark !== dark) this.state.update((d) => { d.systemDark = dark; });
+  }
+
+  setNotifications(mode: NotificationMode): void {
+    const value = notificationMode(mode);
+    this.preferences.set("notifications", value);
+    this.state.update((d) => { d.notifications = value; });
   }
 
   setOpenTarget(target: string): void {
@@ -1116,12 +1144,42 @@ export class AppStore {
     this.runIDs.set(id, newID());
     this.turnClocks.set(id, performance.now());
     this.state.update((d) => { toggleIn(d.stopping, id, false); toggleIn(d.running, id, true); });
+    let messageID: string | undefined;
     this.mutate(id, (t) => {
       t.lastActivityAt = Date.now();
       for (let i = t.messages.length - 1; i >= 0; i--) {
-        if (t.messages[i].role === "user") { t.messages[i].work = { startedAt: Date.now() }; break; }
+        if (t.messages[i].role === "user") { t.messages[i].work = { startedAt: Date.now() }; messageID = t.messages[i].id; break; }
       }
     });
+    // Project threads record what each turn changes: a snapshot now, another when the turn ends.
+    const project = this.projectOf(id);
+    if (messageID && project && !project.isChatCollection) {
+      const root = project.rootPath;
+      this.turnSnapshots.set(id, { messageID, root, before: this.hooks.snapshotCheckout(root).catch(() => undefined) });
+    }
+  }
+
+  private projectOf(threadID: string): WorkspaceProject | undefined {
+    return this.archive.projects.find((p) => p.threads.some((t) => t.id === threadID));
+  }
+
+  /** Compares the turn's checkout with its starting snapshot and records the files that differ. */
+  private recordTurnChanges(threadID: string): void {
+    const turn = this.turnSnapshots.get(threadID);
+    if (!turn) return;
+    this.turnSnapshots.delete(threadID);
+    void (async () => {
+      const before = await turn.before;
+      if (!before || this.shuttingDown) return;
+      const after = await this.hooks.snapshotCheckout(turn.root).catch(() => undefined);
+      if (!after || after === before) return;
+      const files = await this.hooks.compareSnapshots(turn.root, before, after).catch(() => [] as StepFile[]);
+      if (files.length === 0) return;
+      this.mutate(threadID, (t) => {
+        const message = t.messages.find((m) => m.id === turn.messageID);
+        if (message?.work) message.work.changes = { root: turn.root, before, after, files } as never;
+      });
+    })();
   }
 
   private finishWork(id: string, outcome: NonNullable<TurnWork["outcome"]>): void {
@@ -1129,6 +1187,7 @@ export class AppStore {
     this.endToolActivities(id);
     const started = this.turnClocks.get(id);
     if (started === undefined) return;
+    this.recordTurnChanges(id);
     this.turnClocks.delete(id);
     this.runIDs.delete(id);
     const elapsed = Math.max(0, (performance.now() - started) / 1000), completed = Date.now();
@@ -1162,12 +1221,17 @@ export class AppStore {
 
   private endToolActivities(id: string): void {
     const thread = this.findThread(id);
-    if (!thread?.messages.some((m) => m.toolActivity?.state === "running")) return;
+    if (!thread?.messages.some((m) => m.toolActivity?.state === "running" || m.step?.state === "running")) return;
     this.mutate(id, (t) => {
       for (const message of t.messages) {
-        if (message.toolActivity?.state !== "running") continue;
-        message.toolActivity.state = "interrupted";
-        message.text = toolActivityText(message.toolActivity);
+        if (message.toolActivity?.state === "running") {
+          message.toolActivity.state = "interrupted";
+          message.text = toolActivityText(message.toolActivity);
+        }
+        if (message.step?.state === "running") {
+          message.step.state = "interrupted";
+          message.text = workStepText(message.step);
+        }
       }
     });
   }
@@ -1276,12 +1340,34 @@ export class AppStore {
           }
         });
         break;
+      case "step":
+        if (!live()) return;
+        this.mutate(threadID, (t) => {
+          const existing = t.messages.find((m) => m.step?.id === event.step.id);
+          if (existing) {
+            if (existing.step?.state !== "running") return;
+            existing.step = event.step as Draft<typeof event.step>; existing.text = workStepText(event.step);
+          } else {
+            t.messages.push(makeMessage("activity", workStepText(event.step), { step: event.step }) as Draft<ChatMessage>);
+          }
+        });
+        break;
+      case "plan":
+        if (!live()) return;
+        this.mutate(threadID, (t) => {
+          for (let i = t.messages.length - 1; i >= 0; i--) {
+            const work = t.messages[i].work;
+            if (t.messages[i].role === "user" && work) { work.plan = event.plan as Draft<typeof event.plan>; return; }
+          }
+        });
+        break;
       case "interaction":
         if (!live()) return;
         this.state.update((d) => {
           const list = (d.interactions[threadID] ??= []);
           if (!list.some((i) => i.id === event.interaction.id)) list.push(event.interaction as never);
         });
+        this.notice(threadID, "question", event.interaction.title);
         break;
       case "interactionResolved":
         this.state.update((d) => { if (d.interactions[threadID]) d.interactions[threadID] = d.interactions[threadID].filter((i) => i.id !== event.id); });
@@ -1296,6 +1382,7 @@ export class AppStore {
       }
       case "failed":
         this.state.update((d) => { toggleIn(d.pausedQueues, threadID, true); });
+        if (this.isRunning(threadID) && !this.isStopping(threadID)) this.notice(threadID, "failed", Array.from(event.text).slice(0, 160).join(""));
         this.finishWork(threadID, "failed");
         this.endTurn(threadID);
         this.mutate(threadID, (t) => { t.messages.push(makeMessage("error", event.text) as Draft<ChatMessage>); });
@@ -1307,19 +1394,24 @@ export class AppStore {
         break;
       case "finished":
         if (!this.isRunning(threadID)) return;
+        if (!this.isStopping(threadID)) this.notice(threadID, "finished", this.latestReply(threadID) ?? "Finished");
         this.finishWork(threadID, "completed");
         this.endTurn(threadID);
         this.saveSoon();
         // Yield past the provider callback before beginning another turn.
         setImmediate(() => this.sendNextQueued(threadID));
         break;
-      case "approval":
+      case "approval": {
         this.approvalResponders.set(event.approval.id, event.approval.respond);
+        const { respond: _, ...summary } = event.approval;
         this.state.update((d) => {
           const list = (d.approvals[threadID] ??= []);
-          if (!list.some((a) => a.id === event.approval.id)) list.push({ id: event.approval.id, title: event.approval.title, detail: event.approval.detail });
+          if (!list.some((a) => a.id === event.approval.id)) list.push(summary as never);
         });
+        this.notice(threadID, "approval", summary.command ? `Wants to run ${summary.command}` : summary.files?.length
+          ? `Wants to change ${summary.files.length === 1 ? summary.files[0].path : `${summary.files.length} files`}` : summary.title);
         break;
+      }
       case "approvalResolved":
         this.approvalResponders.delete(event.id);
         this.state.update((d) => { if (d.approvals[threadID]) d.approvals[threadID] = d.approvals[threadID].filter((a) => a.id !== event.id); });
@@ -1376,11 +1468,42 @@ export class AppStore {
     this.state.update((d) => { toggleIn(d.running, threadID, false); d.approvals[threadID] = []; d.interactions[threadID] = []; });
   }
 
-  answer(approvalID: string, threadID: string, allow: boolean): void {
-    if (!this.isRunning(threadID) || this.isStopping(threadID) || !this.s.approvals[threadID]?.some((a) => a.id === approvalID)) return;
-    this.approvalResponders.get(approvalID)?.(allow);
+  /**
+   * Allows or declines one operation. Declining can carry a reply: adapters that can pass it with
+   * the decline do so, otherwise it is steered into the running turn, or queued where steering is
+   * unavailable. Either way it is shown in the transcript as the user's message.
+   */
+  answer(approvalID: string, threadID: string, allow: boolean, reply?: string): void {
+    const approval = this.s.approvals[threadID]?.find((a) => a.id === approvalID);
+    if (!this.isRunning(threadID) || this.isStopping(threadID) || !approval) return;
+    const text = allow ? undefined : reply?.trim() || undefined;
+    this.approvalResponders.get(approvalID)?.(allow, text);
     this.approvalResponders.delete(approvalID);
     this.state.update((d) => { d.approvals[threadID] = (d.approvals[threadID] ?? []).filter((a) => a.id !== approvalID); });
+    if (!text) return;
+    const thread = this.findThread(threadID);
+    if (!thread) return;
+    const message = makeMessage("user", text);
+    if (approval.repliesWithDecline) {
+      this.flushStreamText();
+      this.mutate(threadID, (t) => { t.messages.push({ ...message, isSteering: true } as Draft<ChatMessage>); });
+      return;
+    }
+    const queued = { id: message.id, message, harness: thread.harness, directory: thread.workingDirectory };
+    this.state.update((d) => { (d.queued[threadID] ??= []).push(queued as never); });
+    if (this.canSteer(threadID)) void this.steerQueued(message.id, threadID);
+  }
+
+  private latestReply(threadID: string): string | undefined {
+    const thread = this.findThread(threadID);
+    const reply = thread?.messages.findLast((m) => m.role === "assistant" && m.text.trim())?.text.trim();
+    return reply ? Array.from(reply.replace(/\s+/g, " ")).slice(0, 160).join("") : undefined;
+  }
+
+  private notice(threadID: string, kind: AttentionEvent["kind"], body: string): void {
+    const thread = this.findThread(threadID);
+    if (!thread || this.shuttingDown) return;
+    this.hooks.attention({ threadID, kind, title: thread.title, body });
   }
 
   /** Returns an error message, or undefined when the response was accepted. */
@@ -1414,6 +1537,7 @@ export class AppStore {
     for (const id of [...this.titleAborts.keys()]) this.cancelTitle(id);
     this.flushStreamText();
     for (const id of [...this.turnClocks.keys()]) this.finishWork(id, "interrupted");
+    this.turnSnapshots.clear();
     for (const harness of this.harnesses.values()) harness.shutdown();
     await this.saveNow();
     await this.preferences.flush();

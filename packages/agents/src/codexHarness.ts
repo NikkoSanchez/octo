@@ -1,10 +1,11 @@
-import { newID, type AgentPermissionMode, type AgentSettings, type ContextCompaction, type ImageAttachment, type ToolActivity } from "@octo/core";
+import { newID, type AgentPermissionMode, type AgentSettings, type ChangedFile, type ContextCompaction, type ImageAttachment, type ToolActivity, type WorkStep } from "@octo/core";
 import { ProcessFailure } from "@octo/core/node";
 import { codexCommandText, decodeCodexBackgroundTerminals, OutputTail, type CodexBackgroundTerminal } from "./codexBackground";
 import { CodexExecutable, versionAtLeast } from "./codexExecutable";
 import { decodeCodexCommands, codexCommandInput, commandMentions } from "./commands";
 import { decodeCodexConversationUsage, decodeCodexModel, decodeCodexUsage } from "./codexDecoding";
 import { CodexInteraction } from "./codexInteractions";
+import { codexCommandStep, codexFileChanges, codexFileChangeStep, codexPlan, codexWebSearchStep } from "./codexSteps";
 import type { AgentInteractionResponse } from "./interaction";
 import { requestKey, RPCConnection, type JSONObject } from "./jsonLine";
 import { AgentToolDetails } from "./toolDetails";
@@ -66,6 +67,10 @@ export class CodexHarness implements AgentHarness {
   private approvalKeys = new Map<string, { id: string; epoch: string }>();
   private seenRequests = new Set<string>();
   private tools = new Map<string, ToolActivity>();
+  /** Steps by item ID for this turn; a settled step is never reopened. */
+  private steps = new Map<string, WorkStep>();
+  /** File changes by item ID, so a file approval can list what it would change. */
+  private fileChanges = new Map<string, ChangedFile[]>();
   private readonly executableOverride: string | undefined;
   // Background terminals: Codex keeps unified-exec processes running after their command item ends.
   private terminals = new Map<string, Terminal>();
@@ -177,7 +182,7 @@ export class CodexHarness implements AgentHarness {
       }
       const threadID = this.threadID;
       if (!threadID) return;
-      this.tools.clear(); this.streamedItems.clear(); this.reasoningItems.clear(); this.commentaryItems.clear();
+      this.tools.clear(); this.steps.clear(); this.fileChanges.clear(); this.streamedItems.clear(); this.reasoningItems.clear(); this.commentaryItems.clear();
       const input = await this.commandInput(prompt, directory);
       this.requireActive(epoch);
       for (const image of images) input.push({ type: "image", url: "data:image/png;base64," + image.pngBase64 });
@@ -309,6 +314,11 @@ export class CodexHarness implements AgentHarness {
         if (updated.detail !== tool.detail) { this.tools.set(id, updated); this.emit({ type: "toolActivity", tool: updated }); }
         break;
       }
+      case "turn/plan/updated": {
+        const plan = codexPlan(p);
+        if (plan) this.emit({ type: "plan", plan });
+        break;
+      }
       case "turn/started": {
         const id = isObject(p.turn) ? str(p.turn.id) : undefined;
         if (id !== undefined && (this.turnID === undefined || this.turnID === id)) { this.turnID = id; this.usageTurnID = id; }
@@ -427,8 +437,18 @@ export class CodexHarness implements AgentHarness {
         Array.isArray(item.summary) && item.summary.length > 0 && item.summary.every((s) => typeof s === "string")) {
       this.emit({ type: "reasoningDelta", text: (item.summary as string[]).join("\n\n") });
     }
-    if (method === "item/started" && type === "commandExecution") this.emit({ type: "activity", text: str(item.command) ?? "Running command" });
-    if (method === "item/completed" && type === "fileChange") this.emit({ type: "activity", text: "Updated files" });
+    const completed = method === "item/completed";
+    if (itemID && (type === "commandExecution" || type === "fileChange" || type === "webSearch")) {
+      if (type === "fileChange") this.fileChanges.set(itemID, codexFileChanges(item, this.directory));
+      const id = `${this.connectionID}:${this.turnEpoch}:${itemID}`;
+      const step = type === "commandExecution" ? codexCommandStep(id, item, completed, this.directory)
+        : type === "fileChange" ? codexFileChangeStep(id, item, completed, this.directory)
+        : codexWebSearchStep(id, item, completed);
+      const previous = this.steps.get(itemID);
+      if (previous && previous.state !== "running") return;
+      this.steps.set(itemID, step);
+      this.emit({ type: "step", step });
+    }
   }
 
   private serverRequest(id: unknown, method: string, p: JSONObject): void {
@@ -465,13 +485,20 @@ export class CodexHarness implements AgentHarness {
     } else if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
       const detail = [p.command, p.cwd, p.reason, p.grantRoot].filter((v): v is string => typeof v === "string").join("\n");
       const localID = newID(), epoch = this.turnEpoch, connection = this.connectionID;
+      const command = method.includes("commandExecution");
+      const files = !command && typeof p.itemId === "string" ? this.fileChanges.get(p.itemId) : undefined;
       this.approvalKeys.set(key, { id: localID, epoch });
       this.emit({
         type: "approval",
         approval: {
           id: localID,
-          title: method.includes("commandExecution") ? "Command approval" : "File change approval",
+          title: command ? "Command approval" : "File change approval",
           detail: detail || "The agent requests permission for this operation.",
+          kind: command ? "command" : "fileChange",
+          command: command ? str(p.command) : undefined,
+          cwd: str(p.cwd) ?? (command ? this.directory : undefined),
+          reason: str(p.reason) ?? (str(p.grantRoot) ? `Write access to ${str(p.grantRoot)}` : undefined),
+          files: files?.length ? files : undefined,
           respond: (allow) => {
             if (this.connectionID !== connection || this.turnEpoch !== epoch || this.approvalKeys.get(key)?.id !== localID || !this.acceptingRequests) return;
             this.approvalKeys.delete(key);
@@ -517,6 +544,12 @@ export class CodexHarness implements AgentHarness {
       const ended = { ...tool, state: "interrupted" as const };
       this.tools.set(id, ended);
       this.emit({ type: "toolActivity", tool: ended });
+    }
+    for (const [id, step] of this.steps) {
+      if (step.state !== "running") continue;
+      const ended = { ...step, state: "interrupted" as const };
+      this.steps.set(id, ended);
+      this.emit({ type: "step", step: ended });
     }
   }
 

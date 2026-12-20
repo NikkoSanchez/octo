@@ -1,4 +1,4 @@
-import type { AgentPermissionMode, AgentSettings, ContextCompaction, ConversationUsage, HarnessID, ImageAttachment, ToolActivity } from "@octo/core";
+import type { AgentPermissionMode, AgentSettings, ChangedFile, ContextCompaction, ConversationUsage, HarnessID, ImageAttachment, ToolActivity, TurnPlan, WorkStep } from "@octo/core";
 import type { AgentInteraction, AgentInteractionResponse } from "./interaction";
 
 /** Each capability describes implemented adapter/UI support, not installed tools or account access. */
@@ -89,13 +89,30 @@ export interface HarnessDescriptor {
   capabilities: HarnessCapabilities;
 }
 
-/** An operation the agent wants approved. `respond` is only valid for the connection and turn that raised it. */
+/**
+ * An operation the agent wants approved. `respond` is only valid for the connection and turn that
+ * raised it. The structured fields are what the provider reported; `detail` is the plain-text
+ * fallback and always present.
+ */
 export interface AgentApproval {
   id: string;
   title: string;
   detail: string;
-  respond: (allow: boolean) => void;
+  kind?: "command" | "fileChange" | "tool";
+  command?: string;
+  cwd?: string;
+  reason?: string;
+  files?: ChangedFile[];
+  /**
+   * Declining with a reply: true when the adapter hands the reply to the agent as part of the
+   * decline itself. Otherwise the store delivers it as a steering message.
+   */
+  repliesWithDecline?: boolean;
+  respond: (allow: boolean, reply?: string) => void;
 }
+
+/** What the renderer shows for an approval: everything except the responder. */
+export type AgentApprovalSummary = Omit<AgentApproval, "respond">;
 
 export type AgentEvent =
   | { type: "session"; id: string }
@@ -108,6 +125,10 @@ export type AgentEvent =
   | { type: "conversationUsage"; usage: ConversationUsage }
   | { type: "compaction"; compaction: ContextCompaction }
   | { type: "toolActivity"; tool: ToolActivity }
+  /** A step started or changed; steps are matched by ID and settle once they leave `running`. */
+  | { type: "step"; step: WorkStep }
+  /** The turn's plan, replacing the previous one. */
+  | { type: "plan"; plan: TurnPlan }
   | { type: "interaction"; interaction: AgentInteraction }
   | { type: "interactionResolved"; id: string }
   | { type: "interactionUnavailable"; text: string }

@@ -1,8 +1,8 @@
 import { watch, type FSWatcher } from "node:fs";
 import type { CommitMessageModel } from "@octo/agents";
-import type { DiffScope, ReviewSnapshot, StagedChanges } from "@octo/core";
+import type { ChangedFile as StepFile, DiffScope, ReviewSnapshot, StagedChanges } from "@octo/core";
 import { CheckoutFileService, ProcessFailure, type CheckoutFile } from "@octo/core/node";
-import { GitService, PullRequests, type ChangedFile, type GitStash } from "@octo/git";
+import { GitCompare, GitService, PullRequests, type ChangedFile, type GitStash } from "@octo/git";
 import type { OpenedFile, ReviewEvent, ReviewRefresh } from "../../shared/review";
 
 /**
@@ -12,6 +12,7 @@ import type { OpenedFile, ReviewEvent, ReviewRefresh } from "../../shared/review
  */
 export class ReviewService {
   private readonly git = new GitService();
+  private readonly compare = new GitCompare(this.git);
   private readonly files = new CheckoutFileService();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly watchers = new Map<string, { directory: string; watcher: FSWatcher; timer?: NodeJS.Timeout }>();
@@ -55,6 +56,24 @@ export class ReviewService {
   remoteBranches(remote: string, root: string) { return this.git.remoteBranches(remote, root); }
   commitSubjects(base: string, root: string) { return this.git.commitSubjects(base, root); }
   stagedChanges(root: string) { return this.git.stagedChanges(root); }
+
+  // MARK: Comparisons (Last turn and Branch)
+
+  /** A tree of the working tree, written on the checkout's queue so it never races a Git action. */
+  async snapshotCheckout(root: string): Promise<string | undefined> {
+    if (!(await this.git.repositoryRoot(root).catch(() => undefined))) return undefined;
+    return this.enqueue(root, () => this.compare.snapshotTree(root));
+  }
+  compareSnapshotFiles(root: string, before: string, after: string): Promise<StepFile[]> {
+    return this.enqueue(root, () => this.compare.files(root, before, after));
+  }
+  /** The merge base with the default branch, when there is one to compare against. */
+  branchBase(root: string) { return this.compare.branchBase(root); }
+  /** Files changed from `from` to `to`, or to the working tree. */
+  compareFiles(root: string, from: string, to?: string): Promise<StepFile[]> { return this.compare.files(root, from, to); }
+  compareSnapshots(root: string, projectID: string, from: string, to: string | undefined, files: StepFile[]): Promise<ReviewSnapshot[]> {
+    return this.compare.snapshots(root, projectID, from, to, files);
+  }
 
   stage(paths: string[], root: string) { return this.enqueue(root, () => this.git.stage(paths, root)); }
   unstage(files: ChangedFile[], root: string) { return this.enqueue(root, () => this.git.unstage(files, root)); }

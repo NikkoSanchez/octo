@@ -8,6 +8,7 @@ export * from "./range";
 export * from "./workspace";
 export * from "./fileAttachment";
 export * from "./toolActivity";
+export * from "./workStep";
 export * from "./conversationUsage";
 export * from "./browserAnnotation";
 export * from "./review";

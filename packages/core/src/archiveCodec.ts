@@ -10,6 +10,7 @@ import type { LineRange } from "./range";
 import type { CodeAttachment, DiffScope } from "./review";
 import type { FileAttachment } from "./fileAttachment";
 import type { ToolActivity } from "./toolActivity";
+import type { ChangedFile, TurnChanges, TurnPlan, WorkStep } from "./workStep";
 import {
   PERMISSION_MODES, type AgentPermissionMode, type AgentSettings, type ChatMessage, type HarnessID, type ImageAttachment,
   type MessageRole, type TurnWork, type WorkspaceArchive, type WorkspaceProject, type WorkspaceThread,
@@ -182,15 +183,69 @@ function decodeTool(value: unknown): ToolActivity {
   };
 }
 
+const TOOL_STATES = ["running", "completed", "failed", "interrupted"] as const;
+const FILE_CHANGES = ["added", "modified", "deleted", "renamed"] as const;
+
+function decodeChangedFile(value: unknown): ChangedFile {
+  const o = object(value, "changed file");
+  return compact({
+    path: string(o.path, "path"), change: oneOf(o.change, FILE_CHANGES, "file change"),
+    additions: optionalInteger(o.additions, "additions"), deletions: optionalInteger(o.deletions, "deletions"),
+    previousPath: optionalString(o.previousPath, "previousPath"),
+  });
+}
+const encodeChangedFile = (f: ChangedFile): JSONObject => compact({ ...f });
+
+function decodeStep(value: unknown): WorkStep {
+  const o = object(value, "work step");
+  return compact({
+    id: string(o.id, "step id"),
+    kind: oneOf(o.kind, ["command", "read", "search", "edit", "web", "agent", "tool"] as const, "step kind"),
+    state: oneOf(o.state, TOOL_STATES, "step state"), title: string(o.title, "step title"),
+    detail: optionalString(o.detail, "step detail"),
+    files: o.files === undefined || o.files === null ? undefined : array(o.files, "step files").map(decodeChangedFile),
+    exitCode: optionalInteger(o.exitCode, "exitCode"), durationMs: optionalNumber(o.durationMs, "durationMs"),
+    output: optionalString(o.output, "step output"),
+  });
+}
+const encodeStep = (s: WorkStep): JSONObject => compact({ ...s, files: s.files?.map(encodeChangedFile) });
+
+function decodePlan(value: unknown): TurnPlan {
+  const o = object(value, "plan");
+  return compact({
+    steps: array(o.steps, "plan steps").map((v) => {
+      const step = object(v, "plan step");
+      return { text: string(step.text, "plan step text"), status: oneOf(step.status, ["pending", "inProgress", "completed"] as const, "plan step status") };
+    }),
+    explanation: optionalString(o.explanation, "plan explanation"), updatedAt: date(o.updatedAt, "plan updatedAt"),
+  });
+}
+const encodePlan = (p: TurnPlan): JSONObject =>
+  compact({ steps: p.steps.map((s) => ({ ...s })), explanation: p.explanation, updatedAt: toArchiveDate(p.updatedAt) });
+
+function decodeChanges(value: unknown): TurnChanges {
+  const o = object(value, "turn changes");
+  return {
+    root: string(o.root, "changes root"), before: string(o.before, "changes before"), after: string(o.after, "changes after"),
+    files: array(o.files, "changed files").map(decodeChangedFile),
+  };
+}
+const encodeChanges = (c: TurnChanges): JSONObject => ({ root: c.root, before: c.before, after: c.after, files: c.files.map(encodeChangedFile) });
+
 function decodeWork(value: unknown): TurnWork {
   const o = object(value, "turn work");
   return compact({
     startedAt: date(o.startedAt, "startedAt"), elapsed: optionalNumber(o.elapsed, "elapsed"),
     outcome: o.outcome === undefined || o.outcome === null ? undefined : oneOf(o.outcome, ["completed", "stopped", "failed", "interrupted"] as const, "outcome"),
+    plan: o.plan === undefined || o.plan === null ? undefined : decodePlan(o.plan),
+    changes: o.changes === undefined || o.changes === null ? undefined : decodeChanges(o.changes),
   });
 }
 function encodeWork(w: TurnWork): JSONObject {
-  return compact({ startedAt: toArchiveDate(w.startedAt), elapsed: w.elapsed, outcome: w.outcome });
+  return compact({
+    startedAt: toArchiveDate(w.startedAt), elapsed: w.elapsed, outcome: w.outcome,
+    plan: w.plan ? encodePlan(w.plan) : undefined, changes: w.changes ? encodeChanges(w.changes) : undefined,
+  });
 }
 
 export function decodeMessage(value: unknown): ChatMessage {
@@ -204,6 +259,7 @@ export function decodeMessage(value: unknown): ChatMessage {
     createdAt: date(o.createdAt, "createdAt"), completedAt: optionalDate(o.completedAt, "completedAt"),
     work: o.work === undefined || o.work === null ? undefined : decodeWork(o.work),
     toolActivity: o.toolActivity === undefined || o.toolActivity === null ? undefined : decodeTool(o.toolActivity),
+    step: o.step === undefined || o.step === null ? undefined : decodeStep(o.step),
     isSteering: typeof o.isSteering === "boolean" ? o.isSteering : undefined,
     isBackgroundNotice: typeof o.isBackgroundNotice === "boolean" ? o.isBackgroundNotice : undefined,
   });
@@ -216,6 +272,7 @@ export function encodeMessage(m: ChatMessage): JSONObject {
     browserAnnotations: m.browserAnnotations.map(encodeAnnotation), createdAt: toArchiveDate(m.createdAt),
     completedAt: m.completedAt === undefined ? undefined : toArchiveDate(m.completedAt),
     work: m.work ? encodeWork(m.work) : undefined, toolActivity: m.toolActivity ? { ...m.toolActivity } : undefined,
+    step: m.step ? encodeStep(m.step) : undefined,
     isSteering: m.isSteering, isBackgroundNotice: m.isBackgroundNotice,
   });
 }

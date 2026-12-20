@@ -6,6 +6,7 @@ import type { ContextCompaction, ConversationUsage } from "./conversationUsage";
 import { createPanelTabs, type PanelTabs } from "./panelTabs";
 import type { CodeAttachment } from "./review";
 import type { ToolActivity } from "./toolActivity";
+import { describeSteps, stepFileCount, workStepProgress, type TurnChanges, type TurnPlan, type WorkStep, type WorkStepKind } from "./workStep";
 
 export type HarnessID = "codex" | "claude";
 export const HARNESS_IDS: readonly HarnessID[] = ["codex", "claude"];
@@ -54,6 +55,10 @@ export interface TurnWork {
   /** Seconds. */
   elapsed?: number;
   outcome?: "completed" | "stopped" | "failed" | "interrupted";
+  /** The agent's latest task list for this turn, when its provider publishes one. */
+  plan?: TurnPlan;
+  /** What the turn changed in its checkout, for project threads in a Git checkout. */
+  changes?: TurnChanges;
 }
 
 export interface ChatMessage {
@@ -68,6 +73,8 @@ export interface ChatMessage {
   completedAt?: number;
   /** Recorded on the initiating user message. Absent on legacy conversations. */
   toolActivity?: ToolActivity;
+  /** A structured step on an `activity` message; `text` then holds its plain-text form. */
+  step?: WorkStep;
   work?: TurnWork;
   isSteering?: boolean;
   /**
@@ -247,10 +254,18 @@ export function messageGroups(messages: ChatMessage[]): ChatMessageGroup[] {
 /** What a collapsed run of work did, e.g. "Thought, ran 3 commands and read 2 files". */
 export function groupSummary(messages: ChatMessage[]): string {
   const counts = new Map<ToolKind, number>();
+  const stepCounts = new Map<WorkStepKind, number>();
+  const editedFiles = new Set<string>();
   let thought = false;
   let steps = 0;
   for (const message of messages) {
     if (message.role === "reasoning") { thought = true; continue; }
+    if (message.step) {
+      const step = message.step;
+      if (step.kind === "edit" && step.files?.length) { for (const f of step.files) editedFiles.add(f.path); continue; }
+      stepCounts.set(step.kind, (stepCounts.get(step.kind) ?? 0) + stepFileCount(step));
+      continue;
+    }
     if (!message.toolActivity) {
       if (message.text.trim().length > 0) steps++;
       continue;
@@ -258,7 +273,10 @@ export function groupSummary(messages: ChatMessage[]): string {
     const kind = toolKind(message.toolActivity.tool);
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
-  const parts = [...counts].map(([kind, count]) => toolSummary(kind, count));
+  if (editedFiles.size > 0) stepCounts.set("edit", (stepCounts.get("edit") ?? 0) + editedFiles.size);
+  const order: WorkStepKind[] = ["search", "read", "edit", "command", "web", "agent", "tool"];
+  const parts = order.filter((k) => stepCounts.has(k)).map((k) => describeSteps(k, stepCounts.get(k)!));
+  parts.push(...[...counts].map(([kind, count]) => toolSummary(kind, count)));
   if (steps > 0) parts.push(steps === 1 ? "1 step" : `${steps} steps`);
   if (thought) parts.unshift("thought");
   if (parts.length === 0) return "Activity";
@@ -311,6 +329,7 @@ export function turnLiveStatus(turn: ChatTurn): string | undefined {
   switch (last.role) {
     case "reasoning": return "Thinking";
     case "activity": {
+      if (last.step) return last.step.state === "running" ? workStepProgress(last.step) : "Thinking";
       const tool = last.toolActivity;
       if (tool) return tool.state === "running" ? toolProgress(toolKind(tool.tool), tool.tool) : "Thinking";
       const line = (last.text.split(/\r\n|\r|\n/)[0] ?? "").trim();

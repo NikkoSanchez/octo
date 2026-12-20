@@ -8,7 +8,7 @@ export const SERVICE_ACTIONS = {
     "selectReasoning", "selectPermissions", "selectCommitMessageModel", "loadCommitMessageModels", "loadUsage", "setDraftReady",
     "pasteImage", "chooseFiles", "importFiles", "removeDraftImage", "removeDraftFile", "removeDraftCode", "removeDraftAnnotation", "attach", "send",
     "removeQueued", "resumeQueue", "steerQueued", "stop", "answer", "respond", "chooseCodexExecutable", "setCodexExecutable",
-    "refreshCodexVersion", "refreshClaudeAuth", "claudeSetupClosed", "setTheme", "setOpenTarget", "refreshDescriptors",
+    "refreshCodexVersion", "refreshClaudeAuth", "claudeSetupClosed", "setTheme", "setOpenTarget", "setNotifications", "refreshDescriptors",
     "updatePanelTabsAction", "automaticCommitModels", "openTerminal",
     "refreshBackgroundTasks", "stopBackgroundTask", "stopAllBackgroundTasks", "backgroundOutput", "dismissEndedBackgroundTasks",
   ],
@@ -16,7 +16,7 @@ export const SERVICE_ACTIONS = {
     "refresh", "snapshot", "snapshots", "fileSnapshot", "filePaths", "stage", "unstage", "discard", "applyHunk", "commit", "push", "pull",
     "fetch", "switchBranch", "stashes", "stash", "applyStash", "dropStash", "upstreamStatus", "remoteBranches", "commitSubjects",
     "openPullRequest", "createPullRequest", "pullRequestsAvailable", "stagedChanges", "generateCommitMessage", "watch",
-    "openFile", "setFileDraft", "saveFile", "fileChanged", "closeFile", "reloadFile", "createFile", "deleteFile", "inspectFile", "branches", "cancelCommitMessage",
+    "compareFiles", "compareSnapshots", "branchBase", "openFile", "setFileDraft", "saveFile", "fileChanged", "closeFile", "reloadFile", "createFile", "deleteFile", "inspectFile", "branches", "cancelCommitMessage",
   ],
   terminal: [
     "ensureTab", "newTab", "closeTab", "select", "cycle", "rename", "split", "closePane", "focusPane", "focusDirection", "toggleZoom",

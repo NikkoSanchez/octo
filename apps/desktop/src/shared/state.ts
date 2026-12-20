@@ -1,13 +1,13 @@
 // The state the main process publishes to the renderer. The renderer mirrors it read-only; every
 // change goes through a command. Values are plain data so they cross IPC unchanged.
-import type { AgentBackgroundTask, AgentCommand, AgentModel, AgentUsage, ClaudeAuthStatus, CommitMessageModel, HarnessDescriptor, AgentInteraction } from "@octo/agents";
+import type { AgentApprovalSummary, AgentBackgroundTask, AgentCommand, AgentModel, AgentUsage, ClaudeAuthStatus, CommitMessageModel, HarnessDescriptor, AgentInteraction } from "@octo/agents";
 import type { AppTheme, BrowserAnnotation, ChatMessage, CodeAttachment, FileAttachment, HarnessID, ImageAttachment, WorkspaceArchive } from "@octo/core";
 
-export interface PendingApproval {
-  id: string;
-  title: string;
-  detail: string;
-}
+/** An operation waiting for the user's decision, as the adapter described it. */
+export type PendingApproval = AgentApprovalSummary;
+
+/** When Octo posts macOS notifications for threads that finish or need input. */
+export type NotificationMode = "off" | "background" | "always";
 
 /** Explicitly submitted snapshots waiting for delivery, local to this app session. */
 export interface QueuedMessage {
@@ -65,6 +65,7 @@ export interface AppState {
   loadingUsage: string[];
   /** Open in target for files and checkouts, as chosen in the project actions. */
   openTarget: string;
+  notifications: NotificationMode;
   /** A message to show in an alert; cleared by the renderer. */
   error?: string;
 }

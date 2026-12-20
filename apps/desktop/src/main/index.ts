@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, nativeTheme, session } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, session } from "electron";
 import { spawn as spawnPty } from "node-pty";
 import { join } from "node:path";
 import { WorkspaceStore } from "@octo/core/node";
@@ -34,7 +34,9 @@ if (!app.requestSingleInstanceLock()) {
   // Created below; the store's hooks only run after load.
   let terminal: TerminalService | undefined;
   let browser: BrowserService | undefined;
-  const store = new AppStore({
+  let review: ReviewService | undefined;
+  const notifications = new Set<Notification>();
+  const store: AppStore = new AppStore({
     storage, preferences, platform: electronPlatform,
     ui: (event) => broadcast("ui:event", event),
     hooks: {
@@ -42,9 +44,39 @@ if (!app.requestSingleInstanceLock()) {
       closeBrowser: (id) => browser?.close(id),
       // The renderer recolors its terminals from the published theme.
       applyTerminalTheme: () => {},
+      snapshotCheckout: async (root) => review?.snapshotCheckout(root),
+      compareSnapshots: async (root, before, after) => review?.compareSnapshotFiles(root, before, after) ?? [],
+      attention: (event) => {
+        const mode = store.s.notifications;
+        const window = currentWindow();
+        const looking = !!window && window.isVisible() && window.isFocused() && store.archive.selectedThreadID === event.threadID;
+        if (mode === "off" || (mode === "background" && window?.isFocused()) || looking || !Notification.isSupported()) return;
+        const subtitle = { finished: "Finished", failed: "Failed", approval: "Needs approval", question: "Asked a question" }[event.kind];
+        const notification = new Notification({ title: event.title, subtitle, body: event.body, silent: event.kind === "finished" });
+        // Held until shown and clicked or closed, or macOS may drop it before the click arrives.
+        notifications.add(notification);
+        notification.on("click", () => {
+          notifications.delete(notification);
+          const target = currentWindow();
+          if (target) { target.show(); target.focus(); }
+          const project = store.archive.projects.find((p) => p.threads.some((t) => t.id === event.threadID));
+          if (project) void store.selectThread(event.threadID, project.id);
+          broadcast("ui:event", { type: "showThread" });
+        });
+        notification.on("close", () => notifications.delete(notification));
+        notification.show();
+      },
     },
   });
   store.state.subscribe((version, patches) => broadcast("state:patches", { version, patches: patches as StatePatch[] }));
+  // The Dock badge counts threads waiting on an approval or a question.
+  let badge = -1;
+  store.state.subscribe(() => {
+    const waiting = new Set([...Object.entries(store.s.approvals), ...Object.entries(store.s.interactions)].filter(([, list]) => list.length > 0).map(([id]) => id)).size;
+    if (waiting === badge) return;
+    badge = waiting;
+    app.dock?.setBadge(waiting > 0 ? String(waiting) : "");
+  });
 
   terminal = new TerminalService({
     spawn: (file, args, options) => spawnPty(file, args, { name: "xterm-256color", ...options }) as unknown as PtyProcess,
@@ -75,7 +107,8 @@ if (!app.requestSingleInstanceLock()) {
     attachScreenshot: (data, projectID) => void store.attachBrowserScreenshot(data, projectID),
   });
 
-  const review = new ReviewService((event) => broadcast("review:event", event), (model, changes) => store.generateCommitMessage(model, changes));
+  const reviewService = new ReviewService((event) => broadcast("review:event", event), (model, changes) => store.generateCommitMessage(model, changes));
+  review = reviewService;
 
   let menuCommands: MenuCommand[] = [];
   const applyMenu = () => Menu.setApplicationMenu(buildMenu(menuCommands, (id) => broadcast("ui:event", { type: "command", id }), development));
@@ -95,7 +128,7 @@ if (!app.requestSingleInstanceLock()) {
 
   registerService("app", appService);
   registerService("store", store);
-  registerService("review", review);
+  registerService("review", reviewService);
   registerService("terminal", terminal);
   registerService("browser", browser);
 
@@ -131,13 +164,13 @@ if (!app.requestSingleInstanceLock()) {
     if (preparingQuit) return;
     preparingQuit = true;
     void (async () => {
-      const failures = await review.flushDrafts();
+      const failures = await reviewService.flushDrafts();
       if (failures.length) {
         const choice = await dialog.showMessageBox({ type: "warning", message: "Some file edits could not be saved.", detail: failures.join("\n\n"), buttons: ["Keep editing", "Quit without saving these edits"], cancelId: 0, defaultId: 0, noLink: true });
         if (choice.response === 0) { preparingQuit = false; return; }
       }
       quitting = true;
-      review.dispose(); pages.shutdown(); terminals.shutdown();
+      reviewService.dispose(); pages.shutdown(); terminals.shutdown();
       await store.shutdown().finally(() => app.quit());
     })().catch(() => { preparingQuit = false; });
   });

@@ -1,7 +1,8 @@
-import { newID, type AgentSettings, type ContextCompaction, type ImageAttachment, type ToolActivity } from "@octo/core";
+import { newID, type AgentSettings, type ContextCompaction, type ImageAttachment, type WorkStep } from "@octo/core";
 import { CancellationError, findExecutable, ProcessFailure } from "@octo/core/node";
 import { ClaudeBackgroundTasks } from "./claudeBackground";
 import { ClaudeConnection } from "./claudeConnection";
+import { CLAUDE_PLAN_TOOLS, ClaudePlanTracker, claudeEditFiles, claudeSettledStep, claudeShowsStep, claudeToolStep } from "./claudeSteps";
 import { decodeClaudeContextUsage, decodeClaudeRateLimit } from "./claudeUsage";
 import { decodeClaudeCommands } from "./commands";
 import { interactionValidationError, makeField, makeInteraction, type AgentInteraction, type AgentInteractionResponse, type InteractionField } from "./interaction";
@@ -59,7 +60,10 @@ export class ClaudeHarness implements AgentHarness {
   private thinkingBlocks = new Set<number>();
   private completedMessages = new Set<string>();
   private seenRequests = new Set<string>();
-  private tools = new Map<string, ToolActivity>();
+  /** Steps by tool_use ID; the tool's name is kept for every call, shown or not. */
+  private steps = new Map<string, WorkStep>();
+  private toolNames = new Map<string, string>();
+  private readonly plans = new ClaudePlanTracker();
   private approvals = new Map<string, { localID: string; input: JSONObject }>();
   private questions = new Map<string, Question>();
   private readonly projectsDirectory: string;
@@ -131,7 +135,7 @@ export class ClaudeHarness implements AgentHarness {
   /** Per-turn state for a turn on the current connection. */
   private beginTurn(continuing: boolean): void {
     this.generation = newID(); this.active = true; this.continuing = continuing; this.idle = false; this.clearIdleTimer();
-    this.streamedBlocks.clear(); this.thinkingBlocks.clear(); this.tools.clear();
+    this.streamedBlocks.clear(); this.thinkingBlocks.clear(); this.steps.clear(); this.toolNames.clear();
     this.compaction = undefined; this.contextQueryActive = false; this.contextQueryPending = false;
   }
 
@@ -262,7 +266,7 @@ export class ClaudeHarness implements AgentHarness {
           if (!isObject(block)) return;
           if (block.type === "text") { if (!this.streamedBlocks.has(index) && typeof block.text === "string") this.emit({ type: "message", text: block.text }); }
           else if (block.type === "thinking") { if (!this.thinkingBlocks.has(index) && typeof block.thinking === "string") this.emit({ type: "reasoningDelta", text: block.thinking }); }
-          else if (block.type === "tool_use") this.startTool(block);
+          else if (block.type === "tool_use") this.startTool(block, true);
         });
         this.streamedBlocks.clear(); this.thinkingBlocks.clear();
         break;
@@ -271,18 +275,13 @@ export class ClaudeHarness implements AgentHarness {
         const message = isObject(object.message) ? object.message : {};
         for (const block of Array.isArray(message.content) ? message.content : []) {
           if (!isObject(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
-          const tool = this.tools.get(block.tool_use_id);
-          if (!tool || tool.state !== "running") continue;
-          const updated: ToolActivity = { ...tool, state: block.is_error === true ? "failed" : "completed" };
-          // Tool bodies can contain secrets or binary data. Only display bounded text.
-          if (typeof block.content === "string") updated.detail = AgentToolDetails.text(block.content);
-          else if (Array.isArray(block.content)) {
-            updated.detail = AgentToolDetails.text(block.content.slice(0, 16)
-              .map((b) => (isObject(b) && b.type === "text" && typeof b.text === "string" ? b.text : undefined))
-              .filter((t): t is string => t !== undefined).join("\n"));
-          }
-          this.tools.set(block.tool_use_id, updated);
-          this.emit({ type: "toolActivity", tool: updated });
+          if (this.toolNames.get(block.tool_use_id) === "TaskCreate") this.plans.result(block.tool_use_id, block.content);
+          const step = this.steps.get(block.tool_use_id);
+          if (!step || step.state !== "running") continue;
+          // Tool bodies can contain secrets or binary data; the settled step keeps only bounded text.
+          const settled = claudeSettledStep(step, block, object.tool_use_result);
+          this.steps.set(block.tool_use_id, settled);
+          this.emit({ type: "step", step: settled });
         }
         break;
       }
@@ -404,7 +403,7 @@ export class ClaudeHarness implements AgentHarness {
 
   private stream(event: JSONObject): void {
     if (event.type === "message_start") { this.streamedBlocks.clear(); this.thinkingBlocks.clear(); }
-    if (event.type === "content_block_start" && isObject(event.content_block) && event.content_block.type === "tool_use") this.startTool(event.content_block);
+    if (event.type === "content_block_start" && isObject(event.content_block) && event.content_block.type === "tool_use") this.startTool(event.content_block, false);
     const delta = isObject(event.delta) ? event.delta : undefined;
     if (!delta || typeof event.index !== "number") return;
     if (delta.type === "text_delta" && typeof delta.text === "string") {
@@ -414,12 +413,25 @@ export class ClaudeHarness implements AgentHarness {
     }
   }
 
-  private startTool(block: JSONObject): void {
-    if (typeof block.id !== "string" || this.tools.has(block.id)) return;
+  /**
+   * A tool call begins streaming with an empty input; the `assistant` message then repeats it with
+   * the complete input, which fills in its step and updates the plan.
+   */
+  private startTool(block: JSONObject, complete: boolean): void {
+    if (typeof block.id !== "string") return;
     const name = AgentToolDetails.text(str(block.name) ?? "Tool", 128);
-    const tool: ToolActivity = { id: `${this.generation}:${block.id}`, server: "Claude", tool: name, state: "running", detail: "" };
-    this.tools.set(block.id, tool);
-    this.emit({ type: "toolActivity", tool });
+    const input = isObject(block.input) ? block.input : {};
+    this.toolNames.set(block.id, name);
+    if (complete && CLAUDE_PLAN_TOOLS.has(name)) {
+      const plan = this.plans.use(block.id, name, input);
+      if (plan) this.emit({ type: "plan", plan });
+    }
+    if (!claudeShowsStep(name)) return;
+    const previous = this.steps.get(block.id);
+    if (previous && (previous.state !== "running" || !complete)) return;
+    const step = claudeToolStep(`${this.generation}:${block.id}`, name, input, this.profile?.directory);
+    this.steps.set(block.id, step);
+    this.emit({ type: "step", step });
   }
 
   private controlRequest(object: JSONObject): void {
@@ -453,16 +465,25 @@ export class ClaudeHarness implements AgentHarness {
     if (name === "Bash" && typeof input.command === "string") details.push(input.command);
     if (typeof input.file_path === "string") details.push(input.file_path);
     const detail = AgentToolDetails.text(details.length === 0 ? `Claude requests permission to use ${name}. This approval applies to this operation only.` : details.join("\n"));
+    const files = claudeEditFiles(name, input, this.profile?.directory);
+    const reason = [request.description, request.decision_reason].find((v): v is string => typeof v === "string" && v !== "");
     this.emit({
       type: "approval",
       approval: {
         id: localID, title: AgentToolDetails.text(`${name} approval`, 160), detail,
-        respond: (allow) => {
+        kind: name === "Bash" ? "command" : files ? "fileChange" : "tool",
+        command: name === "Bash" && typeof input.command === "string" ? AgentToolDetails.text(input.command, 4000) : undefined,
+        cwd: name === "Bash" ? this.profile?.directory : undefined,
+        reason: reason ? AgentToolDetails.text(reason, 1000) : typeof request.blocked_path === "string" ? `Outside the working folder: ${request.blocked_path}` : undefined,
+        files,
+        repliesWithDecline: true,
+        respond: (allow, reply) => {
           const pending = this.approvals.get(id);
           const current = this.connection;
           if (!this.active || this.generation !== owner || !pending || !current) return;
+          const message = reply?.trim() ? `The user declined this operation in Octo and replied: ${reply.trim()}` : "The user declined this operation in Octo.";
           try {
-            current.respond(id, allow ? { behavior: "allow", updatedInput: pending.input } : { behavior: "deny", message: "The user declined this operation in Octo." });
+            current.respond(id, allow ? { behavior: "allow", updatedInput: pending.input } : { behavior: "deny", message });
             this.resolve(id);
           } catch (error) { this.end({ type: "failed", text: (error as Error).message }); }
         },
@@ -535,11 +556,11 @@ export class ClaudeHarness implements AgentHarness {
   private end(event: AgentEvent, how: "result" | "close" | "keep" = "close"): void {
     if (!this.active) return;
     this.active = false; this.ready = false; this.continuing = false; this.userMessage = undefined; this.invalidateRequests();
-    for (const [id, tool] of this.tools) {
-      if (tool.state !== "running") continue;
-      const ended = { ...tool, state: "interrupted" as const };
-      this.tools.set(id, ended);
-      this.emit({ type: "toolActivity", tool: ended });
+    for (const [id, step] of this.steps) {
+      if (step.state !== "running") continue;
+      const ended = { ...step, state: "interrupted" as const };
+      this.steps.set(id, ended);
+      this.emit({ type: "step", step: ended });
     }
     if (this.compaction?.state === "compacting") {
       this.compaction = { ...this.compaction, state: "interrupted", endedAt: Date.now() };

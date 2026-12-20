@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { makeImage, usedFraction, type AgentPermissionMode, type ContextCompaction, type ConversationUsage, type ToolActivity } from "@octo/core";
+import { makeImage, usedFraction, type AgentPermissionMode, type ContextCompaction, type ConversationUsage, type WorkStep } from "@octo/core";
 import {
   ClaudeHarness, ClaudeTranscriptUsage, decodeClaudeContextUsage, decodeClaudeRateLimit, mergeUsage, remainingPercent, textValue, windowTitle,
   type AgentApproval, type AgentUsage,
@@ -104,11 +104,11 @@ describe("ClaudeHarness", () => {
     try {
       for (const [index, prompt] of ["stream", "image"].entries()) {
         let output = "", session: string | undefined, approvals = 0, finishes = 0;
-        const tools: ToolActivity[] = [];
+        const tools: WorkStep[] = [];
         const end = untilEnd(harness, (event) => {
           if (event.type === "textDelta" || event.type === "message") output += event.text;
           if (event.type === "session") session = event.id;
-          if (event.type === "toolActivity") tools.push(event.tool);
+          if (event.type === "step") tools.push(event.step);
           if (event.type === "approval") { approvals++; event.approval.respond(index === 0); event.approval.respond(true); }
           if (event.type === "finished") finishes++;
           if (event.type === "failed") throw new Error(event.text);
@@ -120,7 +120,9 @@ describe("ClaudeHarness", () => {
         if (index === 0) expect(session).toBe("fixture-session");
         expect(finishes).toBe(1); expect(approvals).toBe(1);
         expect(tools.map((t) => t.state)).toEqual(["running", "completed"]);
-        expect(tools.at(-1)?.detail.includes("secret-value")).toBe(false);
+        expect(tools.at(-1)).toMatchObject({ kind: "read", title: "secret" });
+        // A read keeps no output: its result is the file itself.
+        expect(JSON.stringify(tools).includes("secret-value")).toBe(false);
       }
     } finally { harness.shutdown(); }
   });

@@ -5,9 +5,11 @@ import {
   type ChatMessage, type ChatTurn, type ImageAttachment,
 } from "@octo/core";
 import { run } from "../../bridge";
+import { useUI } from "../../state/ui";
 import { cx, HoverButton, ShimmerText } from "../controls";
+import { PlanList, StepRow, stepIsQuiet, thoughtLine, TurnChangesCard } from "./WorkSteps";
 import { FindHighlightContext, Highlighted, Markdown } from "./Markdown";
-import { ProjectPicker } from "./ProjectPicker";
+import { Welcome } from "./Welcome";
 import styles from "./chat.module.css";
 
 export interface FindResults { query: string; ids: string[] }
@@ -31,15 +33,7 @@ export const Transcript = memo(function Transcript({ threadID, messages, active,
   const current = find.ids[matchIndex];
   return (
     <div className={styles.turns}>
-      {messages.length === 0 && (
-        <div className={styles.welcome}>
-          <h1>{projectChat ? "What are we building?" : "What's on your mind?"}</h1>
-          <ProjectPicker threadID={threadID} />
-          <p>{projectChat
-            ? "Start a conversation about this project. Select code in the review pane to attach precise context."
-            : "Ask a question, explore an idea, or work through something. Your conversations live here in Chats."}</p>
-        </div>
-      )}
+      {messages.length === 0 && <Welcome threadID={threadID} projectChat={projectChat} />}
       {turns.map((turn, index) => (
         <Turn key={turn.id} turn={turn} active={active && index === turns.length - 1} matches={matches} query={find.query} current={current}
           expanded={expanded} setExpanded={setExpanded} />
@@ -53,14 +47,18 @@ const Turn = memo(function Turn({ turn, active, matches, query, current, expande
   expanded: Set<string>; setExpanded: (id: string, expanded: boolean) => void;
 }) {
   const user = turnUser(turn);
+  const hideQuiet = useUI((s) => s.hideSuccessfulSteps);
   const finalReply = turn.messages.findLast((m) => m.role === "assistant")?.id;
+  const plan = user?.work?.plan, changes = user?.work?.changes;
   const message = (m: ChatMessage, footer = true) => (
     <FindHighlightContext.Provider key={m.id} value={matches.has(m.id) ? { query, current: m.id === current } : undefined}>
       <MessageView message={m} footer={footer} current={m.id === current} />
     </FindHighlightContext.Provider>
   );
   return (
-    <section className={styles.turn}>
+    <section className={styles.turn} id={`turn-${turn.id}`} data-turn={user ? "prompt" : undefined}
+      data-edits={changes?.files.length || turn.messages.some((m) => m.step?.kind === "edit") ? "" : undefined}
+      data-failed={user?.work?.outcome === "failed" || turn.messages.some((m) => m.role === "error" || m.step?.state === "failed") ? "" : undefined}>
       {user && message(user)}
       {turnBody(turn).map((group) => group.isDetails ? (
         // Find searches only what is shown, so it never expands activity.
@@ -70,16 +68,35 @@ const Turn = memo(function Turn({ turn, active, matches, query, current, expande
             {expanded.has(group.id) ? <ChevronDown size={11} strokeWidth={2.5} /> : <ChevronRight size={11} strokeWidth={2.5} />}
             <span>{groupSummary(group.messages)}</span>
           </HoverButton>
-          {expanded.has(group.id) && <div className={styles.workItems}>{group.messages.map((m) => message(m))}</div>}
+          {expanded.has(group.id) && (
+            <div className={styles.workItems}>
+              {group.messages.some((m) => m.step) && (
+                <HoverButton className={styles.stepFilter} aria-pressed={hideQuiet} help={hideQuiet ? "Show every step" : "Show only failures, edits and running steps"}
+                  onClick={() => useUI.getState().setHideSuccessfulSteps(!hideQuiet)}>{hideQuiet ? "Show all steps" : "Hide successful"}</HoverButton>
+              )}
+              {group.messages.map((m) => m.step
+                ? (!hideQuiet || !stepIsQuiet(m.step)) && (
+                  <FindHighlightContext.Provider key={m.id} value={matches.has(m.id) ? { query, current: m.id === current } : undefined}>
+                    <StepRow id={m.id} step={m.step} current={m.id === current} open={expanded.has(`step:${m.id}`)} setOpen={(open) => setExpanded(`step:${m.id}`, open)} />
+                  </FindHighlightContext.Provider>
+                )
+                : message(m))}
+            </div>
+          )}
         </div>
       ) : (
         // Updates between work are narration: only the turn's final reply reserves room for copy and time.
         group.messages.map((m) => message(m, m.role !== "assistant" || m.id === finalReply))
       ))}
+      {/* While the turn runs its plan shows above the composer; afterwards it stays here, folded. */}
+      {!active && plan && plan.steps.length > 0 && (
+        <PlanList plan={plan} open={expanded.has(`plan:${turn.id}`)} setOpen={(open) => setExpanded(`plan:${turn.id}`, open)} />
+      )}
+      {!active && changes && changes.files.length > 0 && <TurnChangesCard changes={changes} prompt={user?.text ?? ""} />}
       {/* The running turn ends with its live status; a finished turn keeps the same place for how long it took. */}
       {(active || user?.work) && (
         <div className={styles.workFooter}>
-          {active ? <LiveStatus startedAt={user?.work?.startedAt} status={turnLiveStatus(turn)} /> : <span>{turnWorkLabel(user!.work!)}</span>}
+          {active ? <LiveStatus startedAt={user?.work?.startedAt} status={thoughtLine(turn) ?? turnLiveStatus(turn)} /> : <span>{turnWorkLabel(user!.work!)}</span>}
           <hr />
         </div>
       )}

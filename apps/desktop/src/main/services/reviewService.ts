@@ -68,11 +68,12 @@ export class ReviewService {
     return this.enqueue(root, () => this.compare.files(root, before, after));
   }
   /** The merge base with the default branch, when there is one to compare against. */
-  branchBase(root: string) { return this.compare.branchBase(root); }
+  headCommit(root: string) { return this.enqueue(root, () => this.git.headCommit(root)); }
+  branchBase(root: string) { return this.enqueue(root, () => this.compare.branchBase(root)); }
   /** Files changed from `from` to `to`, or to the working tree. */
-  compareFiles(root: string, from: string, to?: string): Promise<StepFile[]> { return this.compare.files(root, from, to); }
+  compareFiles(root: string, from: string, to?: string): Promise<StepFile[]> { return this.enqueue(root, () => this.compare.files(root, from, to)); }
   compareSnapshots(root: string, projectID: string, from: string, to: string | undefined, files: StepFile[]): Promise<ReviewSnapshot[]> {
-    return this.compare.snapshots(root, projectID, from, to, files);
+    return this.enqueue(root, () => this.compare.snapshots(root, projectID, from, to, files));
   }
 
   stage(paths: string[], root: string) { return this.enqueue(root, () => this.git.stage(paths, root)); }

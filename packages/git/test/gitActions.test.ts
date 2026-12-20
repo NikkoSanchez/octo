@@ -80,6 +80,9 @@ describe("Git actions", () => {
     const summary = await service.commit("#12 Keep staged edits\n\nBody line.\n", root);
     expect(summary.subject).toBe("#12 Keep staged edits");
     expect(summary.hash).not.toBe("");
+    const head = await service.headCommit(root);
+    expect(head).toMatchObject({ hash: summary.hash, subject: "#12 Keep staged edits" });
+    expect(Math.abs(head!.date - Date.now())).toBeLessThan(5 * 60_000);
     expect(await repo.run(["show", "HEAD:kept.txt"])).toBe("staged\n");
     expect(repo.read("kept.txt")).toBe("staged\nstill unstaged\n");
     expect((await service.changes(root)).some((f) => hasStaged(f) && f.path === "kept.txt")).toBe(false);
@@ -88,6 +91,7 @@ describe("Git actions", () => {
 
   it("unstages before the first commit and treats pathspecs literally", async () => {
     const repo = await Repository.make(roots);
+    expect(await new GitService().headCommit(repo.root)).toBeUndefined();
     repo.write("*.txt", "star\n");
     repo.write("other.txt", "other\n");
     const service = new GitService(), root = repo.root;

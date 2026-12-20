@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChartNoAxesColumn, ChevronDown, ChevronRight, MessageSquare, PanelLeft, Pin, Plus, Search, Settings, SquareTerminal, X } from "lucide-react";
-import { hasUnreadCompletion, searchableThreads, threadActivityAt, ThreadSearch } from "@octo/core";
+import { hasUnreadCompletion, searchableThreads, threadActivityAt, threadRecentAt, ThreadSearch } from "@octo/core";
 import { appState, useAppPresentation } from "../../state/app";
 import { SIDEBAR_THREAD_INITIAL, SIDEBAR_THREAD_PAGE, toggleSidebar, useUI } from "../../state/ui";
 import { useTerminal } from "../../state/terminal";
-import { selectedPlace, sidebarPresentation, type SidebarPlace, type SidebarProject, type SidebarThread } from "../../lib/sidebar";
+import { filteredThreads, selectedPlace, sidebarPresentation, type SidebarFilter, type SidebarPlace, type SidebarProject, type SidebarThread } from "../../lib/sidebar";
 import { contextMenu, type MenuSpec } from "../../lib/menu";
 import { navigateThread, newChat, newThread, openTerminal } from "../../lib/workspace";
 import { run } from "../../bridge";
@@ -12,7 +12,7 @@ import { CornerButton, cx, GlassPanel, HoverButton, ShortcutHint, ThreadAvatar }
 import { ProjectFolderIcon } from "../icons";
 import { Popover } from "../Popover";
 import { AccountUsage } from "../overlays/AccountUsage";
-import { noteSidebarScroll, SidebarSeparator, ThreadRow } from "./ThreadRow";
+import { AttentionBadge, noteSidebarScroll, SidebarSeparator, ThreadRow } from "./ThreadRow";
 import styles from "./sidebar.module.css";
 
 function threadMenu(thread: SidebarThread, chats: boolean): MenuSpec[] {
@@ -65,6 +65,7 @@ export function Sidebar() {
   // The selected thread and the place it was clicked; cleared when something else selects.
   const [openedFrom, setOpenedFrom] = useState<{ thread: string; place: SidebarPlace }>();
   const searchField = useRef<HTMLInputElement>(null), usageButton = useRef<HTMLButtonElement>(null);
+  const [filter, setFilter] = useSidebarFilter();
 
   const beginSearch = useCallback(() => {
     setSearching(true);
@@ -99,7 +100,7 @@ export function Sidebar() {
     navigateThread(thread.id, thread.projectID);
   }, []);
   const openFrom = useMemo(() => ({
-    home: (t: SidebarThread) => open(t, "home"), recent: (t: SidebarThread) => open(t, "recent"),
+    home: (t: SidebarThread) => open(t, "home"), filtered: (t: SidebarThread) => open(t, "filtered"),
     pinned: (t: SidebarThread) => open(t, "pinned"), search: (t: SidebarThread) => open(t),
   }), [open]);
   const chatsID = data.chats?.id;
@@ -111,16 +112,17 @@ export function Sidebar() {
   const selectedThread = showingTerminal ? undefined : data.selectedThread;
   const owner = data.chats?.id === data.selectedProject ? data.chats : data.projects.find((p) => p.id === data.selectedProject);
   const ownerThread = owner?.threads.find((t) => t.id === selectedThread);
+  const filtered = filter === "all" ? undefined : filteredThreads(data, filter);
   const shown = selectedThread ? selectedPlace(openedFrom?.thread === selectedThread ? openedFrom.place : undefined, (place) => {
     switch (place) {
-      case "pinned": return data.pinned.some((t) => t.id === selectedThread);
-      case "home": return !!owner && (owner.id === data.chats?.id ? !owner.collapsed : !data.projectsCollapsed);
-      case "recent": return !data.recentCollapsed && !!ownerThread?.hasMessages;
+      case "pinned": return !filtered && data.pinned.some((t) => t.id === selectedThread);
+      case "home": return !filtered && !!owner && !!ownerThread && (owner.id === data.chats?.id ? !owner.collapsed : !data.projectsCollapsed);
+      case "filtered": return !!filtered?.some((t) => t.id === selectedThread);
     }
   }) : undefined;
   const selectedIn = (place: SidebarPlace) => shown === place ? selectedThread : undefined;
   const showingResults = searching && !!trimmed;
-  const rowsByID = useMemo(() => new Map([...(data.chats ? [data.chats] : []), ...data.projects].flatMap((p) => p.threads).concat(data.recent).map((t) => [t.id, t])), [data]);
+  const rowsByID = useMemo(() => new Map([...(data.chats ? [data.chats] : []), ...data.projects].flatMap((p) => p.threads).concat(data.recent, data.needsYou, data.working).map((t) => [t.id, t])), [data]);
 
   return (
     <GlassPanel className={styles.sidebar}>
@@ -157,9 +159,17 @@ export function Sidebar() {
               <ShortcutHint command="chats" />
             </>}
           </div>
+          {!showingResults && <FilterBar filter={filter} setFilter={setFilter} needsYou={data.needsYou} working={data.working.length} />}
         </div>
         <div className={styles.scroll} onScroll={noteSidebarScroll}>
-          <div className={styles.list} inert={showingResults} aria-hidden={showingResults} style={{ visibility: showingResults ? "hidden" : undefined }}>
+          {filtered && !showingResults && (
+            <section className={styles.list} aria-label={FILTERS.find((f) => f.id === filter)!.title}>
+              {filtered.length === 0 && <p className={styles.empty}>{FILTER_EMPTY[filter as Exclude<SidebarFilter, "all">]}</p>}
+              <div><Rows threads={filtered} selected={selectedIn("filtered")} open={openFrom.filtered} menu={rowMenu} showsProjectName /></div>
+            </section>
+          )}
+          <div className={styles.list} inert={showingResults || !!filtered} aria-hidden={showingResults || !!filtered}
+            style={{ visibility: showingResults ? "hidden" : undefined, display: filtered && !showingResults ? "none" : undefined }}>
             {data.pinned.length > 0 && <PinnedStrip threads={data.pinned} selected={selectedIn("pinned")} open={openFrom.pinned} menu={rowMenu} />}
             {data.chats && (
               <section>
@@ -189,13 +199,6 @@ export function Sidebar() {
                     open={openFrom.home} menu={menus.project} />
                 ))}
                 {data.projects.length === 0 && <p className={styles.empty}>Add a project to work with your code.</p>}
-              </>}
-            </section>
-            <section>
-              <SectionHeader title="Recent" collapsed={data.recentCollapsed} unread={data.recent.filter((t) => t.unread).length} toggle={() => run("store", "toggleRecentSection")} />
-              {!data.recentCollapsed && <>
-                {data.recent.length === 0 && <p className={styles.empty}>Your conversations will appear here.</p>}
-                <Rows threads={data.recent} selected={selectedIn("recent")} open={openFrom.recent} menu={rowMenu} showsProjectName />
               </>}
             </section>
           </div>
@@ -237,6 +240,46 @@ export function Sidebar() {
   );
 }
 
+const FILTERS: { id: SidebarFilter; title: string; help: string }[] = [
+  { id: "all", title: "All", help: "Chats and every project" },
+  { id: "needsYou", title: "Needs you", help: "Threads waiting on an approval or an answer, and unread failures" },
+  { id: "working", title: "Working", help: "Threads whose agent is working" },
+  { id: "recent", title: "Recent", help: "Conversations from every project, newest first; ones waiting on you come first" },
+];
+const FILTER_EMPTY: Record<Exclude<SidebarFilter, "all">, string> = {
+  needsYou: "Nothing is waiting on you.",
+  working: "No agent is working.",
+  recent: "Your conversations will appear here.",
+};
+const FILTER_KEY = "octo.sidebarFilter";
+
+/** The chosen filter survives the sidebar closing and the app relaunching. */
+function useSidebarFilter(): [SidebarFilter, (filter: SidebarFilter) => void] {
+  const [filter, set] = useState<SidebarFilter>(() => {
+    const stored = localStorage.getItem(FILTER_KEY);
+    return FILTERS.some((f) => f.id === stored) ? stored as SidebarFilter : "all";
+  });
+  const choose = useCallback((next: SidebarFilter) => { localStorage.setItem(FILTER_KEY, next); set(next); }, []);
+  return [filter, choose];
+}
+
+/** All, Needs you, Working and Recent; the counts show what is waiting without switching. */
+function FilterBar({ filter, setFilter, needsYou: waiting, working }: { filter: SidebarFilter; setFilter: (filter: SidebarFilter) => void; needsYou: SidebarThread[]; working: number }) {
+  const blocking = waiting.filter((t) => t.attention === "approval" || t.attention === "question").length;
+  const count = (id: SidebarFilter) => (id === "needsYou" ? waiting.length : id === "working" ? working : 0);
+  return (
+    <div className={styles.filters} role="group" aria-label="Sidebar filter">
+      {FILTERS.map((f) => (
+        <button key={f.id} type="button" className={styles.filter} aria-pressed={filter === f.id} title={f.help}
+          onClick={() => setFilter(filter === f.id && f.id !== "all" ? "all" : f.id)}>
+          {f.title}
+          {count(f.id) > 0 && <span className={cx(styles.filterCount, f.id === "needsYou" && blocking > 0 && styles.urgent)}>{count(f.id)}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** A search result for a thread not otherwise listed (hidden past a limit or in a collapsed project). */
 function resultRow(result: { id: string; projectID: string } | undefined): SidebarThread | undefined {
   if (!result) return undefined;
@@ -248,7 +291,7 @@ function resultRow(result: { id: string; projectID: string } | undefined): Sideb
     id: thread.id, projectID: project.id, projectName: project.isChatCollection ? "Chats" : project.name, title: thread.title, harness: thread.harness,
     pinned: thread.isPinned, unread: hasUnreadCompletion(thread), running: state.running.includes(thread.id),
     background: (state.backgroundTasks[thread.id] ?? []).filter((t) => t.state === "running").length,
-    activityAt: threadActivityAt(thread), hasMessages: thread.messages.length > 0,
+    activityAt: threadActivityAt(thread), hasMessages: thread.messages.length > 0, recentAt: threadRecentAt(thread),
   };
 }
 
@@ -291,7 +334,7 @@ function ProjectSection({ project, selected, current, terminalSelected, tabs, op
           <button type="button" className={cx(styles.terminalRow, terminalSelected && styles.selected)} aria-current={terminalSelected ? "page" : undefined}
             aria-label="Terminal" aria-description={tabs === 0 ? "No open tabs" : `${tabs} open`} onClick={() => openTerminal(project.id)}>
             <span className={styles.unreadDot} />
-            <span className={styles.terminalIcon}><SquareTerminal size={15} /></span>
+            <span className={styles.terminalIcon}><SquareTerminal size={12} /></span>
             <span className={styles.threadText}>
               <span className={styles.terminalTitle}>Terminal</span>
               <span className={styles.preview}>{tabs === 0 ? "Shell at the project root" : `${tabs} open ${tabs === 1 ? "tab" : "tabs"}`}</span>
@@ -330,10 +373,11 @@ function PinnedStrip({ threads, selected, open, menu }: { threads: SidebarThread
         const isSelected = selected === thread.id;
         return (
           <button key={thread.id} type="button" className={cx(styles.pinnedItem, isSelected && styles.selected)} title={thread.title}
-            aria-label={`Pinned, ${thread.title}, ${thread.projectName}`} aria-description={thread.running ? "Working" : thread.unread ? "Finished, unread" : "Read"}
+            aria-label={`Pinned, ${thread.title}, ${thread.projectName}`} aria-description={thread.attention === "approval" ? "Needs approval" : thread.attention === "question" ? "Asked a question" : thread.running ? "Working" : thread.unread ? "Finished, unread" : "Read"}
             aria-current={isSelected ? "page" : undefined} onClick={() => open(thread)} onContextMenu={contextMenu(() => menu(thread))}>
             <span className={styles.pinnedAvatar}>
-              <ThreadAvatar harness={thread.harness} size={48} running={thread.running} />
+              <ThreadAvatar harness={thread.harness} size={48} running={thread.running && thread.attention !== "approval" && thread.attention !== "question"}
+                badge={thread.attention && <AttentionBadge state={thread.attention} />} />
               {thread.unread && <span className={styles.pinnedUnread} />}
             </span>
             <span className={styles.pinnedTitle}>{thread.title}</span>

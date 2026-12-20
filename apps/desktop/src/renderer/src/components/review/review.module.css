@@ -67,6 +67,11 @@
 /* Changes: file groups stacked above the diff, then the commit composer. */
 .changes { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .changesBody { position: relative; flex: 1; min-height: 0; }
+.viewRow { flex: none; display: flex; padding: 8px 12px 2px 14px; }
+.comparison { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.comparisonFiles { flex: none; max-height: 40%; overflow-y: auto; padding-bottom: 6px; }
+.comparisonDiffs { position: relative; flex: 1; min-height: 0; }
+.comparisonEmpty { display: flex; align-items: center; justify-content: center; flex: 1; }
 .changeList { position: absolute; top: 0; left: 0; right: 0; overflow-y: auto; padding-bottom: 10px; }
 .groupHeader { display: flex; align-items: center; gap: 6px; height: 26px; margin-top: 4px; padding: 0 16px 0 14px; }
 .groupTitle { font-size: 11.5px; font-weight: 600; color: var(--secondary); }

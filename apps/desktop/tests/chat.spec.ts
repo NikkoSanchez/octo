@@ -118,6 +118,9 @@ test("provider decisions require an explicit reply and are retired on stop", asy
     await expect(page.getByTestId("transcript")).toContainText("Fixture decision received.");
     await editor.fill("approval"); await editor.press("Enter");
     await expect(page.getByRole("button", { name: "Allow Once", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Codex wants to run a command", exact: true })).toBeVisible();
+    await expect(page.getByText("Offline fixture approval", { exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Reply when declining", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Allow Once", exact: true })).toHaveCount(0);
     await editor.fill("approval"); await editor.press("Enter");
@@ -159,7 +162,7 @@ test("work between replies collapses into one disclosure and the finished turn s
     await editor.fill("work"); await editor.press("Enter");
     const transcript = page.getByTestId("transcript");
     await expect(transcript.getByRole("strong")).toHaveText("correct");
-    const disclosure = transcript.getByRole("button", { name: "Thought and 2 steps", exact: true });
+    const disclosure = transcript.getByRole("button", { name: "Thought and ran 2 commands", exact: true });
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await expect(transcript).not.toContainText("git diff --stat");
     await disclosure.click();

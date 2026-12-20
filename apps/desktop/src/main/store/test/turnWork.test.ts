@@ -105,4 +105,13 @@ describe("Turn work", () => {
     harness.onEvent?.({ type: "finished" }); await settle();
     expect(attention.map((a) => [a.kind, a.body])).toEqual([["approval", "Wants to run npm test"], ["finished", "All done."]]);
   });
+
+  it("leaves a failed turn unread, as it does a completed one", async () => {
+    const { store, harness, id } = await projectFixture();
+    await store.send(id, "Go"); await settle();
+    harness.onEvent?.({ type: "failed", text: "The model is unavailable." }); await settle();
+    const thread = store.archive.projects.flatMap((p) => p.threads).find((t) => t.id === id)!;
+    expect(thread.unreadCompletedAt).toBeDefined();
+    expect(thread.messages.find((m) => m.role === "user")?.work?.outcome).toBe("failed");
+  });
 });

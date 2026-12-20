@@ -16,7 +16,7 @@ export const SERVICE_ACTIONS = {
     "refresh", "snapshot", "snapshots", "fileSnapshot", "filePaths", "stage", "unstage", "discard", "applyHunk", "commit", "push", "pull",
     "fetch", "switchBranch", "stashes", "stash", "applyStash", "dropStash", "upstreamStatus", "remoteBranches", "commitSubjects",
     "openPullRequest", "createPullRequest", "pullRequestsAvailable", "stagedChanges", "generateCommitMessage", "watch",
-    "compareFiles", "compareSnapshots", "branchBase", "openFile", "setFileDraft", "saveFile", "fileChanged", "closeFile", "reloadFile", "createFile", "deleteFile", "inspectFile", "branches", "cancelCommitMessage",
+    "compareFiles", "compareSnapshots", "branchBase", "headCommit", "openFile", "setFileDraft", "saveFile", "fileChanged", "closeFile", "reloadFile", "createFile", "deleteFile", "inspectFile", "branches", "cancelCommitMessage",
   ],
   terminal: [
     "ensureTab", "newTab", "closeTab", "select", "cycle", "rename", "split", "closePane", "focusPane", "focusDirection", "toggleZoom",

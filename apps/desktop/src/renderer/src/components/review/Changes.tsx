@@ -2,16 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Virtualizer } from "@pierre/diffs/react";
 import { CircleCheck, Columns2, FileSearch, Minus, Plus, Undo2 } from "lucide-react";
 import { hasStaged, hasWorking, isUntracked, supportsHunkStaging, type ChangedFile, type DiffStat } from "@octo/git/model";
-import type { CodeAttachment, DiffScope, ReviewSnapshot } from "@octo/core";
+import { totalLineCounts, type ChangedFile as StepFile, type CodeAttachment, type DiffScope, type ReviewSnapshot } from "@octo/core";
 import { preferredTarget } from "../../../../shared/openTargets";
-import { useApp } from "../../state/app";
+import { selectedThread, useApp, useAppPresentation } from "../../state/app";
 import { useUI } from "../../state/ui";
-import { selectChange, setCodeSelection, setDiffLayout, showVisibleFile, useReview } from "../../state/review";
+import { selectChange, setCodeSelection, setDiffLayout, showChangeView, showVisibleFile, useReview, type ChangeView, type Comparison, latestTurnRange } from "../../state/review";
 import { applyHunk, stage, unstage, updateGit } from "../../state/git";
 import { attachToDraft, showPanel } from "../../lib/workspace";
 import { contextMenu, type MenuSpec } from "../../lib/menu";
 import { run } from "../../bridge";
-import { CapsuleButton, cx, EmptyState, ToolbarButton } from "../controls";
+import { CapsuleButton, CapsulePicker, cx, EmptyState, Spinner, ToolbarButton } from "../controls";
 import { ResizeHandle } from "../ResizeHandle";
 import { CommitComposer } from "./CommitComposer";
 import { CaptureBar } from "./CaptureBar";
@@ -20,8 +20,31 @@ import styles from "./review.module.css";
 
 const ROW_HEIGHT = 44, GROUP_HEADER = 30;
 
-/** Staged and Unstaged rows above the diff; the diff header follows the file at the top. */
+const VIEWS: { value: ChangeView; title: string }[] = [
+  { value: "uncommitted", title: "Uncommitted" }, { value: "turn", title: "Last turn" }, { value: "branch", title: "Branch" },
+];
+
+/**
+ * The checkout's changes: the working tree with stage controls, or a read-only comparison with
+ * the last turn's starting point or the main branch.
+ */
 export function Changes({ projectID, root, visible }: { projectID: string; root: string; visible: boolean }) {
+  const view = useReview((s) => s.checkouts[root]?.view ?? "uncommitted");
+  const turn = useAppPresentation((s) => latestTurnRange(selectedThread(s), root));
+  return (
+    <div className={styles.changes}>
+      <div className={styles.viewRow}>
+        <CapsulePicker label="Compare" value={view} options={VIEWS} onChange={(next) => void showChangeView(projectID, root, next, next === "turn" ? turn : undefined)} />
+      </div>
+      {view === "uncommitted"
+        ? <WorkingChanges projectID={projectID} root={root} visible={visible} />
+        : <ComparisonChanges root={root} />}
+    </div>
+  );
+}
+
+/** Staged and Unstaged rows above the diff; the diff header follows the file at the top. */
+function WorkingChanges({ projectID, root, visible }: { projectID: string; root: string; visible: boolean }) {
   const review = useReview((s) => s.checkouts[root]);
   const layout = useReview((s) => s.diffLayout);
   const body = useRef<HTMLDivElement>(null);
@@ -51,7 +74,7 @@ export function Changes({ projectID, root, visible }: { projectID: string; root:
   const onSelection = useCallback((capture: CodeAttachment | undefined) => setCodeSelection(root, capture), [root]);
 
   return (
-    <div className={styles.changes}>
+    <>
       <div ref={body} className={styles.changesBody}>
         <div className={styles.changeList} data-testid="change-file-list" style={{ height: list }}>
           <ChangeGroup title="Staged" scope="staged" files={staged} stat={review?.stagedStat} actionTitle="Unstage All" projectID={projectID} root={root} />
@@ -80,6 +103,79 @@ export function Changes({ projectID, root, visible }: { projectID: string; root:
         </div>
       </div>
       <CommitComposer projectID={projectID} root={root} stagedCount={staged.length} unstagedCount={unstaged.length} visible={visible} />
+    </>
+  );
+}
+
+/** A read-only comparison: its files, then every diff in one scrolling document. */
+function ComparisonChanges({ root }: { root: string }) {
+  const comparison = useReview((s) => s.checkouts[root]?.comparison);
+  const frame = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState<string>();
+  if (!comparison || (comparison.loading && !comparison.files.length)) {
+    return <div className={styles.comparisonEmpty}><Spinner label="Comparing" /></div>;
+  }
+  if (comparison.error) return <EmptyState icon={<FileSearch size={30} strokeWidth={1.4} />} title={comparison.view === "turn" ? "No turn changes" : "Can't compare"} description={comparison.error} />;
+  if (!comparison.files.length) return <EmptyState icon={<CircleCheck size={30} strokeWidth={1.4} />} title="No changes" description={comparisonCaption(comparison)} />;
+  const lines = totalLineCounts(comparison.files);
+  const reveal = (path: string) => {
+    setSelected(path);
+    frame.current?.querySelector(`[data-compare-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" });
+  };
+  return (
+    <div className={styles.comparison} data-testid="comparison">
+      <div className={styles.groupHeader}>
+        <span className={styles.groupTitle} title={comparison.label}>{comparisonCaption(comparison)}</span>
+        <span className={styles.groupCount}>{comparison.files.length}</span>
+        <span className={styles.spacer} />
+        {lines && <span className={styles.lineCounts}><span className={styles.added}>+{lines.additions}</span><span className={styles.removed}>−{lines.deletions}</span></span>}
+      </div>
+      <div className={styles.comparisonFiles} role="listbox" aria-label="Compared files">
+        {comparison.files.map((file) => <ComparedFileRow key={file.path} file={file} selected={selected === file.path} select={() => reveal(file.path)} />)}
+      </div>
+      <hr className={styles.hairline} />
+      <div ref={frame} className={styles.comparisonDiffs}>
+        <Virtualizer className={styles.diffScroller}>
+          {comparison.snapshots.map((snapshot) => (
+            <section key={snapshot.path} data-compare-path={snapshot.path} className={styles.diffSection}>
+              <div className={styles.fileLabel}><strong>{snapshot.path}</strong></div>
+              {snapshot.notice && !snapshot.lines.length
+                ? <p className={styles.diffNotice}>{snapshot.notice}</p>
+                : <DiffFile snapshot={snapshot} split={false} />}
+            </section>
+          ))}
+        </Virtualizer>
+      </div>
+    </div>
+  );
+}
+
+function comparisonCaption(comparison: Comparison): string {
+  return comparison.view === "turn" ? `Last turn · ${comparison.label}` : `${comparison.label} · to working tree`;
+}
+
+const CHANGE_STATUS: Record<StepFile["change"], { letter: string; label: string; color: string }> = {
+  added: { letter: "A", label: "Added", color: "var(--green)" },
+  modified: { letter: "M", label: "Modified", color: "var(--yellow)" },
+  deleted: { letter: "D", label: "Deleted", color: "var(--red)" },
+  renamed: { letter: "R", label: "Renamed", color: "var(--blue)" },
+};
+
+function ComparedFileRow({ file, selected, select }: { file: StepFile; selected: boolean; select: () => void }) {
+  const slash = file.path.lastIndexOf("/");
+  const name = file.path.slice(slash + 1), folder = slash > 0 ? file.path.slice(0, slash) : "";
+  const status = CHANGE_STATUS[file.change];
+  return (
+    <div role="option" aria-selected={selected} tabIndex={0} title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
+      className={cx(styles.fileRow, selected && styles.fileRowSelected)}
+      onClick={select} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(); } }}>
+      <span className={styles.status} style={{ "--status": status.color } as React.CSSProperties} title={status.label}>{status.letter}</span>
+      <span className={styles.fileText}><strong>{name}</strong>{folder && <small>{folder}</small>}</span>
+      {(file.additions !== undefined || file.deletions !== undefined) && (
+        <span className={styles.lineCounts} aria-label={`${file.additions ?? 0} lines added, ${file.deletions ?? 0} removed`}>
+          <span className={styles.added}>+{file.additions ?? 0}</span><span className={styles.removed}>−{file.deletions ?? 0}</span>
+        </span>
+      )}
     </div>
   );
 }

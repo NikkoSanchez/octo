@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Folder, Pin, SquareTerminal } from "lucide-react";
+import { Folder, Hand, Pin, SquareTerminal } from "lucide-react";
 import { harnessTitle } from "@octo/core";
-import { sidebarAge, sidebarTimestamp, type SidebarThread } from "../../lib/sidebar";
+import { sidebarAge, sidebarTimestamp, type SidebarAttention, type SidebarThread } from "../../lib/sidebar";
 import { contextMenu, type MenuSpec } from "../../lib/menu";
 import { deepEqual } from "../../lib/equality";
 import { run } from "../../bridge";
@@ -16,10 +16,24 @@ let lastScroll = 0;
 export function noteSidebarScroll(): void { lastScroll = performance.now(); }
 const scrolling = () => performance.now() - lastScroll < 200;
 
+const ATTENTION_LABEL: Record<SidebarAttention, string> = {
+  approval: "Needs approval", question: "Asked a question", failed: "Failed", stopped: "Stopped",
+};
+
+/** A shape on the avatar for each state, so colour is never the only signal. */
+export function AttentionBadge({ state }: { state: SidebarAttention }) {
+  return (
+    <span className={cx(styles.attentionBadge, styles[state])}>
+      {state === "approval" ? <Hand size={8} strokeWidth={3} /> : state === "question" ? "?" : state === "failed" ? "!" : null}
+    </span>
+  );
+}
+
 /**
- * A conversation row after Messages: unread dot, provider avatar (ringed while working), title
- * with its last activity, then the latest reply or typing dots. Where rows from several projects
- * mix, the second line leads with the project.
+ * A conversation row after Messages: unread dot, provider glyph (circled by a spinner while
+ * working, badged when it needs you), the full-width title with its last activity, then the
+ * thread's state or latest reply and the lines its latest changes touched. Where rows from
+ * several projects mix, the second line leads with the project.
  */
 export const ThreadRow = memo(function ThreadRow({ thread, selected, highlighted = false, showsProjectName = false, snippet, open, menu }: {
   thread: SidebarThread;
@@ -64,17 +78,22 @@ export const ThreadRow = memo(function ThreadRow({ thread, selected, highlighted
   }, [card]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const line = thread.running ? "Working" : snippet ?? thread.preview ?? "No messages yet";
+  const waiting = thread.attention === "approval" || thread.attention === "question";
+  const line = waiting ? thread.attentionDetail : thread.running ? "Working" : snippet ?? thread.preview ?? "No messages yet";
+  const status = thread.attention ? ATTENTION_LABEL[thread.attention] : thread.running ? "Working" : thread.unread ? "Finished, unread" : "Read";
   const togglePin = (event: MouseEvent) => { event.stopPropagation(); run("store", "toggleThreadPin", thread.id); };
 
   return (
     <div ref={rowRef} className={cx(styles.threadRow, selected && styles.selected, highlighted && !selected && styles.highlighted)}
       onPointerEnter={enter} onPointerMove={enter} onPointerLeave={leave} onContextMenu={contextMenu(() => menu(thread))}>
       <button type="button" className={styles.threadButton} aria-current={selected ? "page" : undefined}
-        aria-label={`${thread.title}, ${thread.projectName}`} aria-description={thread.running ? "Working" : thread.unread ? "Finished, unread" : "Read"}
+        aria-label={`${thread.title}, ${thread.projectName}`} aria-description={status}
         onClick={() => open(thread)}>
         <span className={cx(styles.unreadDot, thread.unread && styles.unread)} />
-        <span title={harnessTitle(thread.harness)}><ThreadAvatar harness={thread.harness} size={36} running={thread.running} outline={selected ? "var(--row-selection)" : undefined} /></span>
+        <span className={styles.glyph} title={harnessTitle(thread.harness)}>
+          <ThreadAvatar harness={thread.harness} size={22} running={thread.running && !waiting} outline={selected ? "var(--on-row-selection)" : undefined}
+            badge={thread.attention && <AttentionBadge state={thread.attention} />} />
+        </span>
         <span className={styles.threadText}>
           <span className={styles.threadTitleLine}>
             <span ref={titleRef} className={styles.threadTitle}>
@@ -83,13 +102,22 @@ export const ThreadRow = memo(function ThreadRow({ thread, selected, highlighted
             <time className={styles.timestamp} style={{ opacity: hovering ? 0 : 1 }}>{sidebarTimestamp(thread.activityAt)}</time>
           </span>
           <span className={styles.preview}>
-            {thread.running && <TypingIndicator />}
+            {thread.running && !waiting && <TypingIndicator />}
+            {thread.attention && <span className={cx(styles.state, styles[thread.attention])}>{ATTENTION_LABEL[thread.attention]}</span>}
             {thread.background > 0 && (
               <span className={styles.backgroundBadge} title={`${thread.background} background task${thread.background === 1 ? "" : "s"} running`}>
                 <SquareTerminal size={11} />{thread.background}
               </span>
             )}
-            <span className={styles.previewText}>{showsProjectName ? <><b>{thread.projectName}</b> · {line}</> : line}</span>
+            <span className={styles.previewText}>
+              {thread.attention && line && "· "}
+              {showsProjectName ? <><b>{thread.projectName}</b>{line && " · "}{line}</> : line}
+            </span>
+            {thread.changes && (
+              <span className={styles.lineStat} title={`Latest changes: ${thread.changes.additions} added, ${thread.changes.deletions} removed lines`}>
+                <span className={styles.added}>+{thread.changes.additions}</span> <span className={styles.removed}>−{thread.changes.deletions}</span>
+              </span>
+            )}
           </span>
         </span>
       </button>

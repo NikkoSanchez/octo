@@ -67,13 +67,37 @@ export function GlassPanel({ className, style, children }: { className?: string;
   return <div className={cx(styles.panel, className)} style={style}>{children}</div>;
 }
 
-/** A provider mark on a monogram circle; a ring pulses while the thread works. */
-export function ThreadAvatar({ harness, size = 36, running = false, outline }: { harness: HarnessID; size?: number; running?: boolean; outline?: string }) {
+/**
+ * A provider mark on a monogram circle. While the thread works an arc spinner circles it; `badge`
+ * sits on its lower trailing edge, for a state such as waiting on approval.
+ */
+export function ThreadAvatar({ harness, size = 36, running = false, outline, badge }: { harness: HarnessID; size?: number; running?: boolean; outline?: string; badge?: ReactNode }) {
+  const gap = size <= 24 ? 3 : 4;
   return (
     <span className={styles.avatar} style={{ width: size, height: size }} aria-hidden="true">
-      <ProviderIcon harness={harness} size={size * 0.5} />
-      {running && <span className={styles.ring} style={outline ? ({ "--ring-color": outline } as CSSProperties) : undefined} />}
+      <ProviderIcon harness={harness} size={size <= 24 ? 12 : size * 0.5} />
+      {running && <ArcSpinner size={size + gap * 2} stroke={size <= 24 ? 1.75 : 2} color={outline} className={styles.avatarSpinner} style={{ inset: -gap }} />}
+      {badge && <span className={styles.avatarBadge}>{badge}</span>}
     </span>
+  );
+}
+
+/**
+ * An arc that lengthens and shortens as it circles, with the turn itself easing faster and slower,
+ * so it reads as motion rather than a fixed segment on a wheel. The track is a faint full ring.
+ * Reduce Motion and an inactive window hold it still as a three-quarter arc.
+ */
+export function ArcSpinner({ size = 14, stroke = 2, color, track = true, label, className, style }: {
+  size?: number; stroke?: number; color?: string; track?: boolean; label?: string; className?: string; style?: CSSProperties;
+}) {
+  const r = (size - stroke) / 2;
+  return (
+    <svg className={cx(styles.arc, className)} width={size} height={size} viewBox={`0 0 ${size} ${size}`}
+      style={{ ...style, ...(color ? { "--arc-color": color } : {}) } as CSSProperties}
+      role={label ? "progressbar" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      {track && <circle className={styles.arcTrack} cx={size / 2} cy={size / 2} r={r} strokeWidth={stroke} />}
+      <circle className={styles.arcHead} cx={size / 2} cy={size / 2} r={r} strokeWidth={stroke} pathLength={100} />
+    </svg>
   );
 }
 
@@ -92,7 +116,7 @@ export function ShimmerText({ children, size = 13 }: { children: ReactNode; size
 }
 
 export function Spinner({ label }: { label?: string }) {
-  return <span className={styles.spinner} role={label ? "progressbar" : undefined} aria-label={label} />;
+  return <ArcSpinner size={14} stroke={2} color="var(--secondary)" label={label} className={styles.spinner} />;
 }
 
 export function EmptyState({ icon, title, description, children }: { icon?: ReactNode; title: string; description?: ReactNode; children?: ReactNode }) {

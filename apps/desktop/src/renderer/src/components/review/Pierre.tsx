@@ -94,9 +94,11 @@ export const DiffFile = memo(function DiffFile({ snapshot, split, hunkTitle, onH
   split: boolean;
   hunkTitle?: string;
   onHunk?: (hunk: number) => void;
-  onSelection: (capture: CodeAttachment | undefined) => void;
-  onAttach: (capture: CodeAttachment) => void;
+  /** Without these the diff is read-only: no line selection and no attach control. */
+  onSelection?: (capture: CodeAttachment | undefined) => void;
+  onAttach?: (capture: CodeAttachment) => void;
 }) {
+  const selectable = !!onSelection && !!onAttach;
   const theme = usePierreTheme();
   const wrap = useReview((s) => s.wrapLines);
   const diff = useMemo(() => parsePatchFiles(snapshotPatch(snapshot), snapshot.id, true)[0]?.files[0], [snapshot]);
@@ -110,10 +112,10 @@ export const DiffFile = memo(function DiffFile({ snapshot, split, hunkTitle, onH
       )}
       options={{
         theme, disableFileHeader: true, diffStyle: split ? "split" : "unified", overflow: wrap ? "wrap" : "scroll",
-        enableLineSelection: true, enableGutterUtility: true,
+        enableLineSelection: selectable, enableGutterUtility: selectable,
         unsafeCSS: ":host { --diffs-font-size: 12px; }",
-        onLineSelected: (range: SelectedLineRange | null) => onSelection(range ? captureDiff(snapshot, range) : undefined),
-        onGutterUtilityClick: (range: SelectedLineRange) => { const capture = captureDiff(snapshot, range); if (capture) onAttach(capture); },
+        onLineSelected: (range: SelectedLineRange | null) => onSelection?.(range ? captureDiff(snapshot, range) : undefined),
+        onGutterUtilityClick: (range: SelectedLineRange) => { const capture = captureDiff(snapshot, range); if (capture) onAttach?.(capture); },
         onLineEnter: ({ event }: { event: PointerEvent }) => labelGutter(event),
       }} />
   );

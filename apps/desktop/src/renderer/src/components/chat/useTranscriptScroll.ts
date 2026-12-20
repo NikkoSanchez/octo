@@ -71,5 +71,7 @@ export function useTranscriptScroll(threadID: string, suspended: boolean, search
   }, [threadID, requestScroll, setFollowing]);
 
   const resume = useCallback(() => { setFollowing(true); userInput.current = 0; scrollToEnd(); }, [setFollowing, scrollToEnd]);
-  return { scroller, content, following, resume };
+  /** Navigation to earlier output stops following; scrolling back to the end resumes it. */
+  const release = useCallback(() => { setFollowing(false); userInput.current = performance.now(); }, [setFollowing]);
+  return { scroller, content, following, resume, release };
 }

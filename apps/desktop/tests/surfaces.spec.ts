@@ -238,6 +238,47 @@ test("a new conversation moves between a project and Chats with its draft", asyn
   } finally { await close(); }
 });
 
+test("a turn's steps, plan and changes are shown and open as a read-only comparison", async () => {
+  const { page, close } = await launchProject();
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    const transcript = page.getByTestId("transcript");
+    const checkout = page.getByRole("region", { name: "Checkout", exact: true });
+    await expect(checkout).toContainText("main");
+    await expect(checkout).toContainText("1 uncommitted file");
+    await expect(checkout).toContainText("Initial fixture");
+    await page.screenshot({ path: test.info().outputPath("welcome.png") });
+
+    await editor.fill("edit"); await editor.press("Enter");
+    const plan = page.getByRole("region", { name: "Plan", exact: true });
+    await expect(plan).toContainText("of 3");
+    await plan.getByRole("button").click();
+    await expect(plan).toContainText("Update the greeting");
+    await page.screenshot({ path: test.info().outputPath("running-plan.png") });
+
+    await expect(transcript).toContainText("Updated the greeting.");
+    await expect(plan).toHaveCount(0);
+    await expect(transcript).toContainText("Plan · 3 of 3 done");
+    const card = page.getByRole("region", { name: "Files changed in this turn", exact: true });
+    await expect(card).toContainText("1 file changed");
+    await expect(card).toContainText("example.ts");
+    await transcript.getByRole("button", { name: "Read 1 file, edited 1 file and ran 1 command", exact: true }).click();
+    await expect(transcript).toContainText("exit 1");
+    await transcript.getByRole("button", { name: /pnpm test/ }).click();
+    await expect(transcript).toContainText('expected "hello" to be "hello there"');
+    await page.screenshot({ path: test.info().outputPath("steps.png") });
+
+    await card.getByRole("button", { name: "Review turn", exact: true }).click();
+    const comparison = page.getByTestId("comparison");
+    await expect(comparison).toContainText("Last turn · edit");
+    await expect(comparison).toContainText("example.ts");
+    await expect(comparison).toContainText("export default greeting;");
+    await page.screenshot({ path: test.info().outputPath("review-turn.png") });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
 test("project actions, theme gallery and usage remain available after hiding the window", async () => {
   const { app, page, root, close } = await launchProject();
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));

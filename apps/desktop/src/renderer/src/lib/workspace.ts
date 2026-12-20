@@ -1,7 +1,8 @@
-import { markdownFileLink, newID, orderedThreads, recentBrowser, searchableThreads, type CodeAttachment, type PanelTab } from "@octo/core";
+import { markdownFileLink, newID, orderedThreads, recentBrowser, searchableThreads, type CodeAttachment, type PanelTab, type TurnChanges } from "@octo/core";
 import type { PanelTabOperation } from "../../../shared/panelTabs";
 import { appState, checkoutRoot, isProjectChat, selectedProject } from "../state/app";
 import { SIDEBAR_THREAD_INITIAL, SINGLE_REVIEW_WIDTH, useUI, workspaceLayout } from "../state/ui";
+import { reviewFor, selectChange, showChangeView, turnLabel } from "../state/review";
 import { call, run } from "../bridge";
 
 /** Opens a thread from the sidebar, a search result or the palette. */
@@ -32,6 +33,27 @@ export function showPanel(operation: PanelTabOperation, focus = false): void {
   if (!project || !isProjectChat(state)) return;
   run("store", "updatePanelTabsAction", project.id, operation);
   useUI.setState((s) => ({ showingTerminal: false, showingReview: true, compactSidebarOpen: false, reviewFocus: focus ? s.reviewFocus + 1 : s.reviewFocus }));
+}
+
+/** Opens Changes on a turn's read-only comparison, from the turn's change card. */
+export function reviewTurn(changes: TurnChanges, prompt: string): void {
+  const project = selectedProject(appState());
+  if (!project) return;
+  showPanel({ type: "showChanges" });
+  void showChangeView(project.id, changes.root, "turn", { before: changes.before, after: changes.after, label: turnLabel(prompt) });
+}
+
+/**
+ * Opens Changes on a file an agent edited: its uncommitted diff when it still has one, otherwise
+ * the file itself.
+ */
+export function revealChangedFile(path: string): void {
+  const state = appState(), project = selectedProject(state), root = checkoutRoot(state);
+  if (!project || !root) return;
+  const file = reviewFor(root)?.files.find((f) => f.path === path);
+  if (!file) { showPanel({ type: "openFile", path, pinned: false }); return; }
+  showPanel({ type: "showChanges" });
+  void showChangeView(project.id, root, "uncommitted").then(() => selectChange(root, file, "working"));
 }
 
 export function openBrowserTab(isPrivate = false): void {

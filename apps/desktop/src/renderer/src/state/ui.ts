@@ -7,6 +7,7 @@ export interface FileAction { kind: "create" | "delete"; projectID: string; root
 export type SettingsTab = "appearance" | "keyboard" | "agents";
 
 const SIDEBAR_KEY = "octo.sidebarWidth";
+const STEPS_KEY = "octo.hideSuccessfulSteps";
 const storedWidth = Number(localStorage.getItem(SIDEBAR_KEY));
 
 export const SIDEBAR_MIN = 240, SIDEBAR_MAX = 320;
@@ -44,6 +45,8 @@ interface UIState {
   findFocus: number;
   /** ⌘G and ⇧⌘G steps, consumed by the open transcript. */
   findStep: { delta: number; request: number };
+  /** ⌥⌘↑ and ⌥⌘↓ steps between prompts, consumed by the open transcript. */
+  promptStep: { delta: number; request: number };
   /** Each increment asks the composer to send, as ⌘Return. */
   sendRequest: number;
   shortcutHints: boolean;
@@ -51,6 +54,8 @@ interface UIState {
   reviewLocation?: { root: string; path: string; line: number; request: number };
   /** Open overlays. Browser pages are native views above the page, so they hide while any is open. */
   overlays: string[];
+  /** Expanded work lists only show steps that failed, edited files or are still running. */
+  hideSuccessfulSteps: boolean;
 
   showError(message: string): void;
   setDraft(threadID: string, text: string): void;
@@ -59,6 +64,7 @@ interface UIState {
   setSidebarWidth(width: number): void;
   openOverlay(name: string): void;
   closeOverlay(name: string): void;
+  setHideSuccessfulSteps(hide: boolean): void;
 }
 
 export const useUI = create<UIState>((set) => ({
@@ -83,9 +89,11 @@ export const useUI = create<UIState>((set) => ({
   findingThread: false,
   findFocus: 0,
   findStep: { delta: 0, request: 0 },
+  promptStep: { delta: 0, request: 0 },
   sendRequest: 0,
   shortcutHints: false,
   overlays: [],
+  hideSuccessfulSteps: localStorage.getItem(STEPS_KEY) === "true",
 
   showError: (message) => set({ error: message }),
   setDraft: (threadID, text) => set((s) => ({ drafts: { ...s.drafts, [threadID]: text } })),
@@ -104,6 +112,7 @@ export const useUI = create<UIState>((set) => ({
   },
   openOverlay: (name) => set((s) => (s.overlays.includes(name) ? s : { overlays: [...s.overlays, name] })),
   closeOverlay: (name) => set((s) => ({ overlays: s.overlays.filter((o) => o !== name) })),
+  setHideSuccessfulSteps: (hide) => { localStorage.setItem(STEPS_KEY, String(hide)); set({ hideSuccessfulSteps: hide }); },
 }));
 
 /** Geometry is independent of child sizes so a hidden pane never sets the window minimum. */

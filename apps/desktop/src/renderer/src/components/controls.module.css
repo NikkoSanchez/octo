@@ -84,11 +84,23 @@
   position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
   border-radius: 50%; background: linear-gradient(var(--avatar-top), var(--avatar-bottom)); color: var(--avatar-foreground);
 }
-.ring {
-  position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--ring-color, var(--accent));
-  animation: ring 1.6s ease-out infinite; pointer-events: none;
+.avatarSpinner { position: absolute; pointer-events: none; }
+.avatarBadge {
+  position: absolute; right: -4px; bottom: -3px; display: inline-flex; align-items: center; justify-content: center;
+  pointer-events: none; line-height: 0;
 }
-@keyframes ring { from { opacity: 0.8; transform: scale(0.94); } to { opacity: 0; transform: scale(1.12); } }
+
+/* The arc spinner: the head's length breathes while its rotation eases, never stopping outright. */
+.arc { flex: none; display: block; overflow: visible; --arc-color: var(--accent); animation: arc-turn 1.5s cubic-bezier(0.55, 0.2, 0.45, 0.8) infinite; }
+.arc circle { fill: none; stroke: var(--arc-color); }
+.arcTrack { opacity: 0.16; }
+.arcHead { stroke-linecap: round; stroke-dasharray: 3 100; animation: arc-breathe 1.5s ease-in-out infinite; }
+@keyframes arc-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@keyframes arc-breathe {
+  0% { stroke-dasharray: 3 100; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 62 100; stroke-dashoffset: -18; }
+  100% { stroke-dasharray: 3 100; stroke-dashoffset: -97; }
+}
 
 .dots { display: inline-flex; gap: 3px; align-items: center; width: 20px; height: 10px; }
 .dots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.2s ease-in-out infinite; }
@@ -114,19 +126,17 @@
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 
-.spinner {
-  width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--secondary);
-  animation: spin 0.8s linear infinite; flex: none;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
+.spinner { flex: none; }
 
 /* Reduce Motion keeps indicators visible and still. */
 @media (prefers-reduced-motion: reduce) {
-  .ring, .dots span, .live::after, .pulse, .shimmer, .spinner { animation: none; }
-  .ring { opacity: 0.8; }
+  .arc, .arcHead, .dots span, .live::after, .pulse, .shimmer { animation: none; }
+  .arc { transform: rotate(-90deg); }
+  .arcHead { stroke-dasharray: 72 100; }
   .shimmer { color: var(--secondary); background: none; }
 }
-:global(html[data-inactive="true"]) .ring,
+:global(html[data-inactive="true"]) .arc,
+:global(html[data-inactive="true"]) .arcHead,
 :global(html[data-inactive="true"]) .dots span,
 :global(html[data-inactive="true"]) .live::after,
 :global(html[data-inactive="true"]) .pulse,

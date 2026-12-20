@@ -4,7 +4,7 @@ import type { AgentBackgroundOutput, AgentBackgroundTask } from "@octo/agents/mo
 import { durationLabel } from "@octo/core";
 import { useApp } from "../../state/app";
 import { call, run } from "../../bridge";
-import { BorderedButton, cx, HoverButton, WorkingIndicator } from "../controls";
+import { ArcSpinner, BorderedButton, cx, HoverButton } from "../controls";
 import styles from "./chat.module.css";
 
 const STATE_TITLES: Record<AgentBackgroundTask["state"], string> = {
@@ -67,7 +67,7 @@ export function BackgroundTasks({ threadID }: { threadID: string }) {
         <HoverButton padded={false} className={styles.backgroundToggle} aria-expanded={open} aria-controls={`background-${threadID}`}
           aria-description="Show or hide this chat's background tasks" onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={11} strokeWidth={2.5} /> : <ChevronRight size={11} strokeWidth={2.5} />}
-          {running > 0 && <WorkingIndicator />}
+          {running > 0 && <ArcSpinner size={12} />}
           <strong>Background</strong><span>{summary}</span>
         </HoverButton>
         <span className={styles.spacer} />

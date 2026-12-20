@@ -6,6 +6,7 @@ import { useTerminal } from "../../state/terminal";
 import { useUI, type SettingsTab } from "../../state/ui";
 import { mappedGhosttyTheme } from "../../terminal/config";
 import { run } from "../../bridge";
+import type { NotificationMode } from "../../../../shared/state";
 import { BorderedButton, cx } from "../controls";
 import { Sheet } from "./Sheet";
 import styles from "./overlays.module.css";
@@ -150,6 +151,27 @@ function Shortcuts() {
   );
 }
 
+const NOTIFICATION_MODES: { value: NotificationMode; title: string }[] = [
+  { value: "background", title: "When Octo is in the background" },
+  { value: "always", title: "Always" },
+  { value: "off", title: "Off" },
+];
+
+/** When to post macOS notifications for threads that finish, fail or wait on you. */
+function Notifications() {
+  const mode = useApp((s) => s.notifications);
+  return (
+    <Section title="Notifications" footer="Octo notifies when a thread finishes, fails, needs approval or asks a question, and never for the thread you are looking at. The Dock badge counts threads waiting on you.">
+      <label className={styles.formRow}>
+        <span>Notify</span>
+        <select aria-label="Notifications" value={mode} onChange={(e) => run("store", "setNotifications", e.target.value as NotificationMode)}>
+          {NOTIFICATION_MODES.map((m) => <option key={m.value} value={m.value}>{m.title}</option>)}
+        </select>
+      </label>
+    </Section>
+  );
+}
+
 function Agents() {
   const data = useApp((s) => ({
     descriptors: s.descriptors, custom: s.codexExecutablePath, version: s.codexVersion, auth: s.claudeAuth, authError: s.claudeAuthError, checking: s.checkingClaudeAuth,
@@ -159,6 +181,7 @@ function Agents() {
   useEffect(() => { run("store", "refreshCodexVersion"); run("store", "refreshClaudeAuth"); }, []);
   const codex = data.descriptors.find((d) => d.id === "codex"), claude = data.descriptors.find((d) => d.id === "claude");
   return <>
+    <Notifications />
     <Section title="Agent harnesses">
       {data.descriptors.map((d) => (
         <div key={d.id} className={styles.harness}>

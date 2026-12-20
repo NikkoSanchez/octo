@@ -95,6 +95,11 @@ export function commands(): Command[] {
         showingReview: workspaceLayout(window.innerWidth, s).detailWidth < 737 ? false : s.showingReview,
       }));
     } },
+    // Shares ⌥⌘↑/↓ with terminal pane focus; each is available only where it applies.
+    { id: "previousPrompt", title: "Previous Prompt", group: "Conversation", accelerator: key("Alt+Up"), enabled: hasThread && !terminalShowing, terminalAllowed: false,
+      action: () => useUI.setState((s) => ({ promptStep: { delta: -1, request: s.promptStep.request + 1 } })) },
+    { id: "nextPrompt", title: "Next Prompt", group: "Conversation", accelerator: key("Alt+Down"), enabled: hasThread && !terminalShowing, terminalAllowed: false,
+      action: () => useUI.setState((s) => ({ promptStep: { delta: 1, request: s.promptStep.request + 1 } })) },
     { id: "findNext", title: "Next Matching Message", group: "Conversation", accelerator: key("G"), enabled: ui.findingThread, terminalAllowed: false,
       action: () => useUI.setState((s) => ({ findStep: { delta: 1, request: s.findStep.request + 1 } })) },
     { id: "findPrevious", title: "Previous Matching Message", group: "Conversation", accelerator: key("Shift+G"), enabled: ui.findingThread, terminalAllowed: false,

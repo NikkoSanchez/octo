@@ -1151,10 +1151,11 @@ export class AppStore {
         if (t.messages[i].role === "user") { t.messages[i].work = { startedAt: Date.now() }; messageID = t.messages[i].id; break; }
       }
     });
-    // Project threads record what each turn changes: a snapshot now, another when the turn ends.
+    // Project threads record what each turn changes in the checkout the agent works in: a snapshot
+    // now, another when the turn ends.
     const project = this.projectOf(id);
     if (messageID && project && !project.isChatCollection) {
-      const root = project.rootPath;
+      const root = project.threads.find((t) => t.id === id)?.workingDirectory || project.rootPath;
       this.turnSnapshots.set(id, { messageID, root, before: this.hooks.snapshotCheckout(root).catch(() => undefined) });
     }
   }
@@ -1195,7 +1196,8 @@ export class AppStore {
     this.state.update((d) => { toggleIn(d.stopping, id, false); });
     this.mutate(id, (t) => {
       t.lastActivityAt = completed;
-      if (result === "completed") t.unreadCompletedAt = completed;
+      // A failure is news too: it stays unread, and listed under Needs you, until seen.
+      if (result === "completed" || result === "failed") t.unreadCompletedAt = completed;
       let index = -1;
       for (let i = t.messages.length - 1; i >= 0; i--) if (t.messages[i].role === "user" && t.messages[i].work) { index = i; break; }
       if (index === -1) return;

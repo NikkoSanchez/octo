@@ -227,3 +227,154 @@
 /* A turn the agent's CLI began on its own, e.g. to report background work. */
 .backgroundNotice { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; line-height: 1.45; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .backgroundNotice svg { flex: none; margin-top: 2px; }
+
+/* Structured work: one line per step, with its result on the right. */
+.stepFilter { align-self: flex-end; margin: -6px 0 -4px; padding: 2px 6px !important; font-size: 11px; color: var(--secondary); }
+.step { display: flex; flex-direction: column; gap: 6px; border-radius: 6px; }
+.stepLine { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stepToggle {
+  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; padding: 1px 0; border: none; background: none;
+  color: var(--secondary); font: inherit; text-align: left; cursor: default;
+}
+.stepToggle:disabled { color: var(--secondary); opacity: 1; }
+.stepToggle:not(:disabled):hover .stepTarget { color: var(--foreground); }
+.stepIcon { flex: none; display: inline-flex; width: 14px; justify-content: center; color: var(--subtle, var(--secondary)); }
+.stepVerb { flex: none; color: var(--secondary); }
+.stepTarget { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--prose); }
+.stepCode { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.stepDetail { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 12px; }
+.stepMeta { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--secondary); }
+.stepFailed .stepIcon { color: var(--red); }
+.step[data-state="running"] .stepVerb { color: var(--foreground); }
+.step[data-state="interrupted"] .stepTarget { color: var(--secondary); }
+.stepLink { padding: 0; border: none; background: none; color: var(--blue); font: inherit; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.stepLink:hover:not(:disabled) { text-decoration: underline; }
+.stepLink:disabled { color: var(--secondary); cursor: default; text-decoration: line-through; }
+.stepFiles { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 22px; list-style: none; font-size: 12px; }
+.stepFiles li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stepOutput {
+  margin: 0 0 0 22px; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: var(--surface);
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--prose); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.lineCounts { display: inline-flex; gap: 5px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.added { color: var(--green); }
+.removed { color: var(--red); }
+
+/* A plan's steps: done, current and still to come. */
+.planSteps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 0 2px 2px; list-style: none; font-size: 13px; }
+.planSteps li { display: flex; align-items: flex-start; gap: 8px; color: var(--prose); }
+.planSteps li svg { flex: none; margin-top: 2px; color: var(--secondary); }
+.planSteps li[data-status="completed"] { color: var(--secondary); }
+.planSteps li[data-status="completed"] span { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--secondary) 50%, transparent); }
+.planSteps li[data-status="completed"] svg { color: var(--green); }
+.planSteps li[data-status="inProgress"] { color: var(--foreground); font-weight: 500; }
+.planSteps li[data-status="inProgress"] svg { color: var(--accent); }
+
+/* What a finished turn changed. */
+.changesCard {
+  display: flex; flex-direction: column; gap: 8px; margin: 0 6px; padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);
+}
+.changesCard header { display: flex; align-items: center; gap: 10px; }
+.changesCard header strong { font-weight: 600; font-size: 13px; }
+.changesCard ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.changesCard li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.changesCard .stepLink { flex: 0 1 auto; color: var(--prose); }
+.changesCard .stepLink:hover:not(:disabled) { color: var(--blue); }
+.reviewTurn { gap: 6px; padding: 3px 8px !important; font-size: 12px; color: var(--accent); }
+.changeLetter { flex: none; width: 14px; font-size: 10.5px; font-weight: 700; text-align: center; color: var(--yellow); }
+.changeLetter[data-change="added"] { color: var(--green); }
+.changeLetter[data-change="deleted"] { color: var(--red); }
+.changeLetter[data-change="renamed"] { color: var(--blue); }
+.moreFiles { align-self: flex-start; padding: 0; border: none; background: none; color: var(--secondary); font-size: 12px; }
+.moreFiles:hover { color: var(--foreground); }
+
+/* Approvals: what the agent will run or change, where and why, with an optional reply. */
+.approvalCommand { padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--panel) 70%, transparent); }
+.approvalCommand::before { content: "$ "; color: var(--secondary); }
+.approvalFacts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 0; font-size: 12.5px; }
+.approvalFacts dt { color: var(--secondary); }
+.approvalFacts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.approvalFiles { display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto; margin: 0; padding: 0; list-style: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.approvalFiles li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.approvalFiles bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approvalReply {
+  width: 100%; padding: 6px 8px; border: none; border-radius: 6px; outline: none; font-size: 13px; color: var(--foreground);
+  background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: inset 0 0 0 1px var(--control-border);
+}
+.approvalReply:focus { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.approvalReply::placeholder { color: var(--subtle); }
+.approvalKeys { flex: 1; color: var(--secondary); font-size: 11.5px; }
+
+/* The running turn's plan, above the composer. */
+.planStrip {
+  display: flex; flex-direction: column; margin: 12px 14px 0; border-radius: 8px; font-size: 13px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--control-border);
+}
+.planHeader {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border: none; background: none;
+  color: var(--foreground); font: inherit; text-align: left; cursor: default;
+}
+.planHeader strong { font-weight: 600; }
+.planIcon { flex: none; color: var(--accent); }
+.planCount { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.planBar { flex: none; width: 48px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--field); }
+.planBar span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.4s ease; }
+.planCurrent { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); }
+.planHeader > svg:last-child { flex: none; color: var(--secondary); }
+.planBody { max-height: 200px; overflow-y: auto; padding: 0 12px 10px 14px; }
+
+/* Long threads: the current prompt pinned at the top, and an outline rail of every turn. */
+.stickyPrompt {
+  position: absolute; top: 8px; left: 20px; right: 34px; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 12px;
+  border-radius: 10px; font-size: 12.5px; color: var(--foreground);
+  background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 2px 8px var(--card-shadow), inset 0 0 0 1px var(--control-border);
+}
+.stickyText { flex: 1; min-width: 0; padding: 3px 0; border: none; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.stickyText:hover { color: var(--accent); }
+.stickyCount { flex: none; margin: 0 4px; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.stickyPrompt button:not(.stickyText) { padding: 4px !important; color: var(--secondary); }
+.rail { position: absolute; top: 10px; bottom: 10px; right: 13px; z-index: 1; width: 12px; pointer-events: none; }
+.railView { position: absolute; left: 1px; right: 1px; border-radius: 3px; background: color-mix(in srgb, var(--secondary) 10%, transparent); }
+.railMark {
+  position: absolute; left: 2px; width: 8px; height: 3px; padding: 0; border: none; border-radius: 2px; pointer-events: auto;
+  background: color-mix(in srgb, var(--secondary) 55%, transparent); cursor: pointer; transform: translateY(-1px);
+}
+.railMark::after { content: ""; position: absolute; inset: -4px -3px; }
+.railMark:hover { background: var(--foreground); }
+.railEdit { background: var(--green); }
+.railFailed { background: var(--red); }
+.railCurrent { left: 0; width: 12px; }
+
+/* A new conversation's context: the checkout, recent threads here, and agent readiness. */
+.welcomeCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+.welcomeCard {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border-radius: 10px; font-size: 12.5px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);
+}
+.welcomeCard h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcomeCard h2 svg { flex: none; color: var(--secondary); }
+.welcome .welcomeCard p { margin: 0; font-size: 12.5px; color: var(--secondary); }
+.welcome .welcomeCommit { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.welcomeCommit svg { flex: none; }
+.welcomeCommit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--prose); }
+.welcomeCommit time, .welcomeList time { flex: none; font-size: 11px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.welcome .welcomeMuted { color: var(--subtle); }
+.welcomeList { display: flex; flex-direction: column; gap: 1px; margin: 0 -6px; padding: 0; list-style: none; }
+.welcomeList button {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 6px; border: none; border-radius: 5px;
+  background: none; color: var(--prose); font: inherit; text-align: left; cursor: default;
+}
+.welcomeList button:hover { background: var(--hover, rgba(127, 127, 127, 0.1)); }
+.welcomeList button > svg { flex: none; color: var(--secondary); }
+.welcomeList span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcomeAgents { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.welcomeAgent {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: none; border-radius: 999px; font-size: 12px;
+  background: var(--field); color: var(--secondary); cursor: default;
+}
+.welcomeAgent strong { font-weight: 600; color: var(--foreground); }
+.welcomeAgent::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--subtle, var(--secondary)); }
+.welcomeAgent[data-ready="true"]::before { background: var(--green); }
+.welcomeAgent:hover { background: linear-gradient(var(--hover), var(--hover)), var(--field); }

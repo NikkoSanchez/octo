@@ -53,12 +53,14 @@
 :global(html[data-dark="false"]) .threadRow:hover:not(.selected), :global(html[data-dark="false"]) .highlighted { background: rgba(0, 0, 0, 0.06); }
 .selected { background: var(--row-selection); color: var(--on-row-selection); box-shadow: inset 0 0 0 1px var(--active-border); }
 .threadButton, .terminalRow {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 52px; padding: 8px 10px 8px 2px;
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 46px; padding: 7px 10px 7px 2px;
   border: none; border-radius: 12px; background: none; color: inherit; text-align: left;
 }
 .terminalRow:hover:not(.selected) { background: rgba(127, 127, 127, 0.1); }
 .terminalRow.selected { background: var(--row-selection); }
-.unreadDot { flex: none; width: 8px; height: 8px; margin: 0 1px; border-radius: 50%; }
+.unreadDot { flex: none; width: 8px; height: 8px; margin: 5px 1px 0; border-radius: 50%; }
+/* The 22 px provider glyph sits level with the title. */
+.glyph { flex: none; display: inline-flex; margin: 0 1px 0 2px; }
 .unread { background: var(--blue); }
 .selected .unread { background: var(--on-row-selection); }
 .threadText { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
@@ -71,6 +73,25 @@
 .timestamp { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--secondary); transition: opacity 0.1s; }
 .preview { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--secondary); }
 .previewText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineStat { flex: none; margin-left: auto; padding-left: 6px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.added { color: var(--green); }
+.removed { color: var(--red); }
+
+/* Needs approval and Asked a question are the one amber state; failures are red, stops quiet. */
+.state { flex: none; font-weight: 600; }
+.state.approval, .state.question { color: var(--yellow); }
+.state.failed { color: var(--red); }
+.state.stopped { color: var(--subtle); }
+.selected .state.stopped { color: var(--on-row-selection-secondary); }
+.attentionBadge {
+  display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 50%;
+  font: 800 9px/1 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--crust);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.selected .attentionBadge { box-shadow: 0 0 0 2px var(--row-selection); }
+.attentionBadge.approval, .attentionBadge.question { background: var(--yellow); }
+.attentionBadge.failed { background: var(--red); border-radius: 3px; }
+.attentionBadge.stopped { width: 9px; height: 9px; margin: 2px; border-radius: 2px; background: var(--subtle); }
 .backgroundBadge { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--green); }
 .preview b { font-weight: 500; }
 .selected .timestamp, .selected .preview { color: var(--on-row-selection-secondary); }
@@ -82,16 +103,16 @@
 .pinned { color: var(--accent); }
 .selected .pin { color: var(--on-row-selection); }
 .pinShown, .pin:focus-visible { opacity: 1; pointer-events: auto; }
-.separator { height: 0.5px; margin: 0 12px 0 56px; background: var(--hairline); }
+.separator { height: 0.5px; margin: 0 12px 0 50px; background: var(--hairline); }
 
 .terminalIcon {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%;
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: 0 1px 0 2px; border-radius: 50%;
   color: var(--secondary); background: var(--field);
 }
 .selected .terminalIcon { color: var(--on-row-selection-secondary); background: color-mix(in srgb, var(--on-row-selection) 18%, transparent); }
 .terminalTitle { font-size: 14px; font-weight: 500; line-height: 18px; }
 
-.limits { display: flex; gap: 2px; padding-left: 56px; font-size: 12px; color: var(--secondary); }
+.limits { display: flex; gap: 2px; padding-left: 43px; font-size: 12px; color: var(--secondary); }
 .limits button { min-height: 28px; padding: 0 10px; }
 .startChat { justify-content: flex-start; gap: 8px; width: 100%; font-size: 13px; }
 
@@ -132,3 +153,15 @@
 .hoverTitle strong { flex: 1; font-size: 14px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
 .hoverTitle time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--secondary); }
 .hoverProject { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* All, or one list across every project. */
+.filters { display: flex; align-items: center; gap: 2px; margin: 0 12px 6px; padding: 0 2px; }
+.filter {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px;
+  background: none; color: var(--secondary); font: 500 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap;
+}
+.filter:hover { color: var(--foreground); background: var(--hover); }
+.filter[aria-pressed="true"] { color: var(--foreground); background: var(--field); border-color: var(--control-border); }
+.filterCount { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--secondary); }
+.filterCount.urgent { color: var(--yellow); }
+.filteredHeader { margin: 0; padding: 6px 8px 4px; font-size: 13px; font-weight: 600; color: var(--secondary); }

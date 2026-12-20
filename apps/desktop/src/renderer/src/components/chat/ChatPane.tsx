@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ArrowDown, Hand, MessageSquare, Paperclip } from "lucide-react";
+import { ArrowDown, MessageSquare, Paperclip } from "lucide-react";
 import { isProjectChat, selectedThread, useApp } from "../../state/app";
 import { useUI } from "../../state/ui";
 import { newThread } from "../../lib/workspace";
 import { run } from "../../bridge";
-import { BorderedButton, EmptyState, PrimaryButton, WorkingIndicator } from "../controls";
+import { ArcSpinner, EmptyState, PrimaryButton } from "../controls";
+import { ApprovalCard, PlanStrip } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { FindBar } from "./FindBar";
 import { InteractionCard } from "./InteractionCard";
 import { Transcript, type FindResults } from "./Transcript";
+import { TranscriptNav } from "./TranscriptNav";
 import { useTranscriptScroll } from "./useTranscriptScroll";
 import styles from "./chat.module.css";
 
@@ -37,6 +39,8 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
     approvals: s.approvals[threadID], interactions: s.interactions[threadID], queued: s.queued[threadID]?.length ?? 0,
     installed: s.descriptors.filter((d) => d.executable).map((d) => d.id).join(","),
   }));
+  // The running turn's plan, pinned above the composer until the turn ends.
+  const plan = info.running ? thread.messages.findLast((m) => m.role === "user" && m.work)?.work?.plan : undefined;
   const finding = useUI((s) => s.findingThread);
   const showingTerminal = useUI((s) => s.showingTerminal);
   const findStep = useUI((s) => s.findStep);
@@ -44,7 +48,7 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
   const [matchIndex, setMatchIndex] = useState(0);
   const [expanded, setExpandedSet] = useState<Set<string>>(new Set());
   const [windowFocused, setWindowFocused] = useState(document.hasFocus());
-  const { scroller, content, following, resume } = useTranscriptScroll(threadID, !visible || showingTerminal, finding);
+  const { scroller, content, following, resume, release } = useTranscriptScroll(threadID, !visible || showingTerminal, finding);
   const drop = useFileDrop(threadID);
 
   const setExpanded = useCallback((id: string, open: boolean) => setExpandedSet((current) => {
@@ -105,25 +109,18 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
               expanded={expanded} setExpanded={setExpanded} />
           </div>
         </div>
+        {!finding && <TranscriptNav scroller={scroller} content={content} messages={thread.messages} release={release} />}
         {finding && <FindBar messages={thread.messages} results={results} setResults={updateResults} matchIndex={matchIndex} step={step} close={closeFind} />}
         {!following && !finding && (
           <button type="button" className={styles.followPill} title="Scroll to the latest message and follow new output" onClick={resume}
             aria-label={info.running ? "Working · Scroll to end" : "Scroll to end"}>
-            {info.running ? <WorkingIndicator /> : <ArrowDown size={13} />}
+            {info.running ? <ArcSpinner size={13} /> : <ArrowDown size={13} />}
             {info.running ? "Working · Scroll to end" : "Scroll to end"}
           </button>
         )}
       </div>
-      {info.approvals?.map((approval) => (
-        <section key={approval.id} className={styles.approval} aria-label={approval.title}>
-          <h3><Hand size={15} />{approval.title}</h3>
-          <pre>{approval.detail}</pre>
-          <div className={styles.actions}>
-            <BorderedButton onClick={() => run("store", "answer", approval.id, threadID, false)}>Decline</BorderedButton>
-            <PrimaryButton onClick={() => run("store", "answer", approval.id, threadID, true)}>Allow Once</PrimaryButton>
-          </div>
-        </section>
-      ))}
+      {plan && plan.steps.length > 0 && <PlanStrip plan={plan} />}
+      {info.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} threadID={threadID} harness={thread.harness} />)}
       {!!info.interactions?.length && (
         <div className={styles.interactions} style={{ maxHeight: info.queued ? 180 : 340 }}>
           {info.interactions.map((request) => <InteractionCard key={request.id} request={request} threadID={threadID} />)}

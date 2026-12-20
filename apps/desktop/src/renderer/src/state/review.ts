@@ -1,9 +1,26 @@
 import { create } from "zustand";
 import { DEFERRED_NOTICE, hasStaged, hasWorking, type ChangedFile, type DiffStat } from "@octo/git/model";
-import type { CodeAttachment, DiffScope, ReviewSnapshot } from "@octo/core";
+import type { ChangedFile as StepFile, CodeAttachment, DiffScope, ReviewSnapshot, WorkspaceThread } from "@octo/core";
 import { call } from "../bridge";
 
 export type DiffLayout = "stacked" | "sideBySide";
+
+/** What Changes compares: the working tree with stage controls, or a read-only comparison. */
+export type ChangeView = "uncommitted" | "turn" | "branch";
+
+/** A read-only comparison between two trees, or a tree and the working tree. */
+export interface Comparison {
+  view: "turn" | "branch";
+  from: string;
+  /** Absent compares with the working tree. */
+  to?: string;
+  /** What the comparison describes, e.g. "Since main" or the turn's prompt. */
+  label: string;
+  files: StepFile[];
+  snapshots: ReviewSnapshot[];
+  loading: boolean;
+  error?: string;
+}
 
 /** One checkout's Changes: the Git file list, every diff, and the file the header follows. */
 export interface CheckoutReview {
@@ -32,6 +49,8 @@ export interface CheckoutReview {
   loading: boolean;
   loadingSnapshot: boolean;
   error?: string;
+  view: ChangeView;
+  comparison?: Comparison;
 }
 
 interface ReviewState {
@@ -44,7 +63,7 @@ interface ReviewState {
 export const useReview = create<ReviewState>(() => ({ checkouts: {}, diffLayout: "stacked", wrapLines: false }));
 
 const empty = (projectID: string): CheckoutReview => ({
-  projectID, files: [], branch: "", paths: [], changeSnapshots: [], scope: "working", loading: false, loadingSnapshot: false,
+  projectID, files: [], branch: "", paths: [], changeSnapshots: [], scope: "working", loading: false, loadingSnapshot: false, view: "uncommitted",
 });
 
 function update(root: string, change: Partial<CheckoutReview> | ((review: CheckoutReview) => Partial<CheckoutReview>)): void {
@@ -100,7 +119,74 @@ export async function refreshReview(projectID: string, root: string): Promise<vo
   } catch (error) {
     if (current()) update(root, { loading: false, error: String(error instanceof Error ? error.message : error), files: [], changeSnapshots: [], current: undefined });
   }
+  // A branch comparison ends at the working tree, so it follows the checkout.
+  const comparison = reviewFor(root)?.comparison;
+  if (current() && reviewFor(root)?.view === "branch" && comparison?.view === "branch" && !comparison.loading) {
+    void loadComparison(root, { ...comparison });
+  }
 }
+
+const comparisons = new Map<string, number>();
+
+/** A turn's before and after trees, as recorded on its user message. */
+export interface TurnRange { before: string; after: string; label: string }
+
+export const turnLabel = (text: string) => Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 80).join("") || "Turn";
+
+/** The latest turn in a thread that recorded changes in this checkout. */
+export function latestTurnRange(thread: WorkspaceThread | undefined, root: string): TurnRange | undefined {
+  const message = thread?.messages.findLast((m) => m.role === "user" && m.work?.changes?.root === root);
+  const changes = message?.work?.changes;
+  return changes && { before: changes.before, after: changes.after, label: turnLabel(message.text) };
+}
+
+/**
+ * Switches Changes between the working tree and a read-only comparison. Last turn compares the
+ * given turn, or the latest one recorded; Branch compares the merge base with the main branch to
+ * the working tree.
+ */
+export async function showChangeView(projectID: string, root: string, view: ChangeView, turn?: TurnRange): Promise<void> {
+  if (!reviewFor(root)) {
+    useReview.setState((s) => ({ checkouts: { ...s.checkouts, [root]: empty(projectID) } }));
+  }
+  if (view === "uncommitted") { update(root, { view }); return; }
+  if (view === "turn") {
+    if (!turn) { update(root, { view, comparison: { view, from: "", label: "", files: [], snapshots: [], loading: false, error: "No turn in this conversation has recorded changes yet." } }); return; }
+    update(root, { view });
+    await loadComparison(root, { view, from: turn.before, to: turn.after, label: turn.label, files: [], snapshots: [], loading: true });
+    return;
+  }
+  update(root, { view, comparison: { view, from: "", label: "", files: [], snapshots: [], loading: true } });
+  try {
+    const base = await call("review", "branchBase", root);
+    if (reviewFor(root)?.view !== "branch") return;
+    if (!base) { update(root, { comparison: { view, from: "", label: "", files: [], snapshots: [], loading: false, error: "No main branch to compare with." } }); return; }
+    await loadComparison(root, { view, from: base.base, label: `Since ${base.name}`, files: [], snapshots: [], loading: true });
+  } catch (error) {
+    update(root, { comparison: { view, from: "", label: "", files: [], snapshots: [], loading: false, error: message(error) } });
+  }
+}
+
+async function loadComparison(root: string, comparison: Comparison): Promise<void> {
+  const review = reviewFor(root);
+  if (!review) return;
+  const token = (comparisons.get(root) ?? 0) + 1;
+  comparisons.set(root, token);
+  const current = () => comparisons.get(root) === token && reviewFor(root)?.view === comparison.view;
+  // A refresh keeps the previous result on screen until the new one arrives.
+  update(root, (r) => ({ comparison: r.comparison && r.comparison.from === comparison.from && r.comparison.to === comparison.to ? { ...r.comparison, loading: true } : comparison }));
+  try {
+    const files = await call("review", "compareFiles", root, comparison.from, comparison.to);
+    if (!current()) return;
+    const snapshots = await call("review", "compareSnapshots", root, review.projectID, comparison.from, comparison.to, files);
+    if (!current()) return;
+    update(root, { comparison: { ...comparison, files, snapshots, loading: false, error: undefined } });
+  } catch (error) {
+    if (current()) update(root, { comparison: { ...comparison, loading: false, error: message(error) } });
+  }
+}
+
+const message = (error: unknown) => String(error instanceof Error ? error.message : error);
 
 /** Choosing a row scrolls the continuous diff to that file; side by side shows it alone. */
 export async function selectChange(root: string, file: ChangedFile, requested: DiffScope): Promise<void> {

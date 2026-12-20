@@ -273,6 +273,13 @@ export class GitService {
     if (result.status !== 0) throw new ProcessFailure("exited", "This hunk no longer matches the index. Refresh Changes and try again.\n\n" + GitService.message(result));
   }
 
+  /** HEAD's short hash, subject and commit time in milliseconds; undefined before the first commit. */
+  async headCommit(root: string): Promise<(CommitSummary & { date: number }) | undefined> {
+    if (!(await this.hasHead(root))) return undefined;
+    const fields = (await this.text(["log", "-1", "--format=%h%x1f%ct%x1f%s"], root)).split("\u001f");
+    return { hash: fields[0] ?? "", date: Number(fields[1] ?? 0) * 1000, subject: fields.slice(2).join("\u001f") };
+  }
+
   /** Commits exactly what is staged. Repository hooks and signing settings apply as usual. */
   async commit(message: string, root: string): Promise<CommitSummary> {
     if (!message.trim()) throw new ProcessFailure("exited", "Write a commit message first.");

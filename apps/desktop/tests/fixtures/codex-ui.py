@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""Offline Electron UI fixture. No models, credentials, network or repository changes."""
-import json, sys, threading, time, uuid
+"""Offline Electron UI fixture. No models, credentials or network; only `edit` writes, and only to the
+throwaway checkout the test created."""
+import json, os, sys, threading, time, uuid
 if '--version' in sys.argv:
     print('codex-cli 0.160.0'); sys.exit(0)
 if 'exec' in sys.argv:
@@ -50,6 +51,32 @@ for line in sys.stdin:
             for index, command in enumerate(('cat example.ts', 'git diff --stat')):
                 notify('item/started', threadId=owner, turnId=active, item=dict(id='command-%s-%d' % (active, index), type='commandExecution', command=command, status='inProgress'))
             finish('The greeting is **correct**:\n\n- It says `hello`\n- The file is staged nowhere yet\n\n```ts\nconst greeting = "hello";\n```')
+        elif text == 'edit':
+            # A plan, a read, a failing command and a file change, finishing after a pause so the
+            # running plan can be seen above the composer.
+            this = active
+            def plan(*statuses):
+                notify('turn/plan/updated', threadId=owner, turnId=this, explanation=None,
+                       plan=[dict(step=s, status=st) for s, st in zip(('Read the greeting', 'Run the tests', 'Update the greeting'), statuses)])
+            plan('completed', 'inProgress', 'pending')
+            read = dict(id='read-'+this, type='commandExecution', command='cat example.ts', cwd=p['cwd'], status='completed', exitCode=0, durationMs=40,
+                        aggregatedOutput="const greeting = 'hello';\n", commandActions=[dict(type='read', command='cat example.ts', name='example.ts', path=os.path.join(p['cwd'], 'example.ts'))])
+            notify('item/completed', threadId=owner, turnId=this, item=read)
+            test = dict(id='test-'+this, type='commandExecution', command='pnpm test', cwd=p['cwd'], status='failed', exitCode=1, durationMs=2300,
+                        aggregatedOutput='FAIL greeting.test.ts\n  expected "hello" to be "hello there"\n', commandActions=[dict(type='unknown', command='pnpm test')])
+            notify('item/completed', threadId=owner, turnId=this, item=test)
+            path = os.path.join(p['cwd'], 'example.ts')
+            with open(path, 'w') as out: out.write("const greeting = 'hello there';\nexport default greeting;\n")
+            change = dict(id='change-'+this, type='fileChange', status='completed', changes=[dict(path=path, kind=dict(type='update', move_path=None),
+                          diff="@@ -1 +1,2 @@\n-const greeting = 'hello';\n+const greeting = 'hello there';\n+export default greeting;\n")])
+            plan('completed', 'completed', 'inProgress')
+            notify('item/completed', threadId=owner, turnId=this, item=change)
+            def later():
+                time.sleep(1.5)
+                if active != this: return
+                plan('completed', 'completed', 'completed')
+                finish('Updated the greeting.')
+            threading.Thread(target=later, daemon=True).start()
         elif text == 'server':
             item = dict(id='server-'+active, type='commandExecution', command="/bin/zsh -lc 'npm run dev'", cwd=p['cwd'], processId='bg-1',
                         source='unifiedExecStartup', status='inProgress', commandActions=[])

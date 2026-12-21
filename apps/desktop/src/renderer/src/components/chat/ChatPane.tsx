@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ArrowDown, MessageSquare, Paperclip } from "lucide-react";
+import { MessageSquare, Paperclip } from "lucide-react";
 import { isProjectChat, selectedThread, useApp } from "../../state/app";
 import { useUI } from "../../state/ui";
 import { newThread } from "../../lib/workspace";
 import { run } from "../../bridge";
-import { ArcSpinner, EmptyState, PrimaryButton } from "../controls";
+import { EmptyState, PrimaryButton } from "../controls";
 import { ApprovalCard, PlanStrip } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { FindBar } from "./FindBar";
@@ -109,15 +109,9 @@ function ThreadChat({ threadID, visible }: { threadID: string; visible: boolean 
               expanded={expanded} setExpanded={setExpanded} />
           </div>
         </div>
-        {!finding && <TranscriptNav scroller={scroller} content={content} messages={thread.messages} release={release} />}
+        {!finding && <TranscriptNav scroller={scroller} content={content} messages={thread.messages} release={release}
+          following={following} running={info.running} resume={resume} />}
         {finding && <FindBar messages={thread.messages} results={results} setResults={updateResults} matchIndex={matchIndex} step={step} close={closeFind} />}
-        {!following && !finding && (
-          <button type="button" className={styles.followPill} title="Scroll to the latest message and follow new output" onClick={resume}
-            aria-label={info.running ? "Working · Scroll to end" : "Scroll to end"}>
-            {info.running ? <ArcSpinner size={13} /> : <ArrowDown size={13} />}
-            {info.running ? "Working · Scroll to end" : "Scroll to end"}
-          </button>
-        )}
       </div>
       {plan && plan.steps.length > 0 && <PlanStrip plan={plan} />}
       {info.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} threadID={threadID} harness={thread.harness} />)}

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import { chatTurns, turnUser, type ChatMessage } from "@octo/core";
 import { useUI } from "../../state/ui";
-import { cx, HoverButton } from "../controls";
+import { ArcSpinner, cx, HoverButton } from "../controls";
 import styles from "./chat.module.css";
 
 interface Mark { id: string; top: number; height: number; edits: boolean; failed: boolean; prompt: string }
@@ -15,12 +15,13 @@ const PASSED = 12;
 const PREVIEW_DELAY = 500;
 
 /**
- * Long-thread navigation over the transcript: the current turn's prompt pinned at the top once it
- * scrolls away, buttons and ⌥⌘↑/↓ for the previous and next prompt, and a rail of every turn with
- * the ones that edited files or failed marked.
+ * Long-thread navigation over the transcript: a rail of every turn with the ones that edited files or
+ * failed marked, ⌥⌘↑/↓ for the previous and next prompt, and the Scroll to end pill shown while not
+ * following, which in long threads also steps between prompts and previews the current one.
  */
-export function TranscriptNav({ scroller, content, messages, release }: {
+export function TranscriptNav({ scroller, content, messages, release, following, running, resume }: {
   scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; messages: ChatMessage[]; release: () => void;
+  following: boolean; running: boolean; resume: () => void;
 }) {
   const prompts = useMemo(() => {
     const map = new Map<string, string>();
@@ -71,11 +72,13 @@ export function TranscriptNav({ scroller, content, messages, release }: {
     node.scrollTo({ top: Math.max(0, mark.top - 8), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [scroller, release]);
 
-  // The turn under the top edge; its prompt pins once it has scrolled out of view.
+  // The turn under the top edge; above the first turn, the first.
   const top = extent.scrollTop;
-  const currentIndex = marks.findLastIndex((m) => m.top <= top + PASSED);
+  const currentIndex = marks.length ? Math.max(0, marks.findLastIndex((m) => m.top <= top + PASSED)) : -1;
   const current = currentIndex >= 0 ? marks[currentIndex] : undefined;
-  const pinned = current && top > current.top + PASSED && top < current.top + current.height - 40 ? current : undefined;
+  // Hovering or focusing the pill's count previews the current prompt.
+  const [peeking, setPeeking] = useState(false);
+  useEffect(() => { if (following) setPeeking(false); }, [following]);
   const step = useCallback((delta: number) => {
     if (!marks.length) return;
     // Up from inside a turn goes to its own prompt first.
@@ -100,19 +103,35 @@ export function TranscriptNav({ scroller, content, messages, release }: {
   stepRef.current = step;
   useEffect(() => { if (promptStep.request) stepRef.current(promptStep.delta); }, [promptStep]);
 
-  if (marks.length < MIN_TURNS || extent.scrollHeight <= extent.clientHeight + 40) return null;
+  const navigable = marks.length >= MIN_TURNS && extent.scrollHeight > extent.clientHeight + 40;
   const scale = extent.clientHeight / extent.scrollHeight;
   return (
     <>
-      {pinned && (
-        <div className={styles.stickyPrompt} data-testid="sticky-prompt">
-          <button type="button" className={styles.stickyText} title="Scroll to this prompt" onClick={() => reveal(pinned)}>{pinned.prompt}</button>
-          <span className={styles.stickyCount}>{currentIndex + 1} / {marks.length}</span>
-          <HoverButton aria-label="Previous prompt" help="Previous prompt (⌥⌘↑)" onClick={() => step(-1)}><ChevronUp size={13} /></HoverButton>
-          <HoverButton aria-label="Next prompt" help="Next prompt (⌥⌘↓)" disabled={currentIndex >= marks.length - 1} onClick={() => step(1)}><ChevronDown size={13} /></HoverButton>
+      {!following && (
+        <div className={styles.followDock}>
+          {navigable && peeking && current && <div className={styles.followPreview} data-testid="prompt-preview" aria-hidden="true">{current.prompt}</div>}
+          <div className={styles.followPill}>
+            {navigable && current && (
+              <>
+                <HoverButton aria-label="Previous prompt" help="Previous prompt (⌥⌘↑)" onClick={() => step(-1)}><ChevronUp size={13} /></HoverButton>
+                <button type="button" className={styles.followCount} aria-label={`Prompt ${currentIndex + 1} of ${marks.length}: ${current.prompt}`}
+                  onClick={() => reveal(current)} onPointerEnter={() => setPeeking(true)} onPointerLeave={() => setPeeking(false)}
+                  onFocus={() => setPeeking(true)} onBlur={() => setPeeking(false)}>
+                  {currentIndex + 1} / {marks.length}
+                </button>
+                <HoverButton aria-label="Next prompt" help="Next prompt (⌥⌘↓)" disabled={currentIndex >= marks.length - 1} onClick={() => step(1)}><ChevronDown size={13} /></HoverButton>
+                <span className={styles.followDivider} />
+              </>
+            )}
+            <button type="button" className={styles.followEnd} title="Scroll to the latest message and follow new output" onClick={resume}
+              aria-label={running ? "Working · Scroll to end" : "Scroll to end"}>
+              {running ? <ArcSpinner size={13} /> : <ArrowDown size={13} />}
+              {running ? "Working · Scroll to end" : "Scroll to end"}
+            </button>
+          </div>
         </div>
       )}
-      <nav className={styles.rail} aria-label="Conversation outline">
+      {navigable && <nav className={styles.rail} aria-label="Conversation outline">
         <span className={styles.railView} style={{ top: `${(extent.scrollTop / extent.scrollHeight) * 100}%`, height: `${scale * 100}%` }} />
         {marks.map((mark, index) => (
           <button key={mark.id} type="button" className={cx(styles.railMark, mark.edits && styles.railEdit, mark.failed && styles.railFailed, index === currentIndex && styles.railCurrent)}
@@ -129,7 +148,7 @@ export function TranscriptNav({ scroller, content, messages, release }: {
             )}
           </div>
         )}
-      </nav>
+      </nav>}
     </>
   );
 }

@@ -155,6 +155,35 @@ test("reading earlier output stays put as more output arrives", async () => {
   } finally { await close(); }
 });
 
+test("in long threads the scroll-to-end pill steps between prompts and previews the current one", async () => {
+  const { page, close } = await launchFixture();
+  try {
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    const transcript = page.getByTestId("transcript");
+    for (const [index, prompt] of ["first prompt", "second prompt"].entries()) {
+      await editor.fill(prompt); await editor.press("Enter");
+      await expect(transcript.getByText("Fixture response complete.", { exact: true })).toHaveCount(index + 1);
+    }
+    await editor.fill("long"); await editor.press("Enter");
+    await expect(transcript).toContainText("Reading line 299");
+    // Following hides the pill; nothing is pinned over the transcript.
+    await expect(page.getByRole("button", { name: "Previous prompt", exact: true })).toHaveCount(0);
+    await transcript.hover(); await page.mouse.wheel(0, -100_000);
+    await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(0);
+    const count = page.getByRole("button", { name: /^Prompt \d of 3: / });
+    await expect(count).toHaveText("1 / 3");
+    await expect(page.getByTestId("prompt-preview")).toHaveCount(0);
+    await count.hover();
+    // The preview shows only the prompt; the count is already on the pill.
+    await expect(page.getByTestId("prompt-preview")).toHaveText("first prompt");
+    await page.getByRole("button", { name: "Next prompt", exact: true }).click();
+    await expect(count).toHaveText("2 / 3");
+    await page.getByRole("button", { name: "Working · Scroll to end", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Next prompt", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+  } finally { await close(); }
+});
+
 test("work between replies collapses into one disclosure and the finished turn says how long it took", async () => {
   const { page, close } = await launchFixture();
   try {

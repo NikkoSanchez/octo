@@ -92,9 +92,31 @@
 .table th, .table td { padding: 12px 10px; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--border) 18%, transparent); }
 .table th { font-weight: 600; border-bottom-color: color-mix(in srgb, var(--border) 45%, transparent); }
 
+/* Scroll to end, joined in long threads by the prompt stepper; the preview is a sibling so its own blur sees the transcript. */
+.followDock {
+  position: absolute; left: 0; right: 0; bottom: 10px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 0 20px; pointer-events: none;
+}
 .followPill {
-  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 12px; border: none; border-radius: 999px; color: var(--foreground); font-size: 13px;
+  display: inline-flex; align-items: center; gap: 1px; padding: 3px; border-radius: 999px; color: var(--foreground); font-size: 13px; pointer-events: auto;
+  background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 2px 8px var(--card-shadow), inset 0 0 0 1px var(--control-border);
+}
+.followPill > button:not(.followCount):not(.followEnd) { padding: 4px 5px !important; border-radius: 999px; color: var(--secondary); }
+.followCount {
+  padding: 3px 5px; border: none; border-radius: 6px; background: none; color: var(--secondary); font: inherit; font-size: 12px;
+  font-variant-numeric: tabular-nums; cursor: default;
+}
+.followCount:hover, .followCount:focus-visible { color: var(--foreground); background: var(--hover-strong, rgba(127, 127, 127, 0.13)); }
+.followDivider { flex: none; width: 1px; height: 14px; margin: 0 4px; background: var(--control-border); }
+.followEnd {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: none; border-radius: 999px;
+  background: none; color: inherit; font: inherit; cursor: default;
+}
+.followDivider + .followEnd:hover { background: var(--hover-strong, rgba(127, 127, 127, 0.13)); }
+.followPreview {
+  max-width: min(420px, 100%); padding: 5px 10px; border-radius: 8px; font-size: 12px; color: var(--foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
   background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
   box-shadow: 0 2px 8px var(--card-shadow), inset 0 0 0 1px var(--control-border);
 }
@@ -329,17 +351,7 @@
 .planHeader > svg:last-child { flex: none; color: var(--secondary); }
 .planBody { max-height: 200px; overflow-y: auto; padding: 0 12px 10px 14px; }
 
-/* Long threads: the current prompt pinned at the top, and an outline rail of every turn. */
-.stickyPrompt {
-  position: absolute; top: 8px; left: 20px; right: 34px; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 12px;
-  border-radius: 10px; font-size: 12.5px; color: var(--foreground);
-  background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
-  box-shadow: 0 2px 8px var(--card-shadow), inset 0 0 0 1px var(--control-border);
-}
-.stickyText { flex: 1; min-width: 0; padding: 3px 0; border: none; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
-.stickyText:hover { color: var(--accent); }
-.stickyCount { flex: none; margin: 0 4px; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.stickyPrompt button:not(.stickyText) { padding: 4px !important; color: var(--secondary); }
+/* Long threads: an outline rail of every turn. */
 .rail { position: absolute; top: 10px; bottom: 10px; right: 13px; z-index: 1; width: 12px; pointer-events: none; }
 .railView { position: absolute; left: 1px; right: 1px; border-radius: 3px; background: color-mix(in srgb, var(--secondary) 10%, transparent); }
 .railMark {

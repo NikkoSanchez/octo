@@ -6,7 +6,7 @@ import {
   applyStash, baseBranches, commits, createPullRequest, dropStash, gitFor, lookUpPullRequest, pullRequestDraft, push, stash, updateGit, useGit,
 } from "../../state/git";
 import { call, run } from "../../bridge";
-import { BorderedButton, PrimaryButton, Spinner } from "../controls";
+import { BorderedButton, MenuSelect, PrimaryButton, Spinner } from "../controls";
 import { Sheet } from "../overlays/Sheet";
 import { GitBanner } from "./GitHeader";
 import styles from "./review.module.css";
@@ -166,7 +166,7 @@ function PullRequestSheet({ projectID, root, close }: { projectID: string; root:
             <div className={styles.baseRow}>
               <GitPullRequest size={14} />
               {bases.length
-                ? <select aria-label="Base" value={base} onChange={(e) => setBase(e.target.value)}>{bases.map((b) => <option key={b}>{b}</option>)}</select>
+                ? <MenuSelect label="Base" className={styles.basePicker} value={base} onChange={setBase} options={bases.map((b) => ({ value: b, title: b }))} />
                 : <input aria-label="Base branch" placeholder="Base branch" value={base} onChange={(e) => setBase(e.target.value)} style={{ width: 160 }} />}
               <span className={styles.arrow}>←</span>
               <code>{status?.branch ?? ""}</code>

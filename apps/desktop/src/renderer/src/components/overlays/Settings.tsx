@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { CircleCheck, Keyboard, Palette, SquareTerminal } from "lucide-react";
+import { ArrowUpRight, CircleCheck, Command, Keyboard, Palette, RefreshCw, SquareTerminal } from "lucide-react";
 import { APP_THEMES, harnessTitle, syntaxColor, themeIsDark, themePalette, themeSyntax, themeTitle, type AppTheme, type SyntaxRole } from "@octo/core";
 import { useApp } from "../../state/app";
 import { useTerminal } from "../../state/terminal";
@@ -7,7 +7,8 @@ import { useUI, type SettingsTab } from "../../state/ui";
 import { mappedGhosttyTheme } from "../../terminal/config";
 import { run } from "../../bridge";
 import type { NotificationMode } from "../../../../shared/state";
-import { BorderedButton, cx } from "../controls";
+import { BorderedButton, MenuSelect, cx, type MenuSelectOption } from "../controls";
+import { ProviderIcon } from "../ProviderIcon";
 import { Sheet } from "./Sheet";
 import styles from "./overlays.module.css";
 
@@ -36,6 +37,7 @@ export function Settings({ tab }: { tab: SettingsTab }) {
   );
 }
 
+/** A titled group of rows on one card, after macOS System Settings, with an optional note beneath. */
 function Section({ title, footer, children }: { title?: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <section className={styles.formSection}>
@@ -46,6 +48,24 @@ function Section({ title, footer, children }: { title?: string; footer?: ReactNo
   );
 }
 
+/** A setting: its name and explanation leading, its value or controls trailing. */
+function Row({ title, detail, icon, children }: { title: ReactNode; detail?: ReactNode; icon?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className={styles.formRow}>
+      {icon && <span className={styles.rowIcon}>{icon}</span>}
+      <div className={styles.rowText}>
+        <span className={styles.rowTitle}>{title}</span>
+        {detail && <span className={styles.rowDetail}>{detail}</span>}
+      </div>
+      {children !== undefined && <div className={styles.rowControl}>{children}</div>}
+    </div>
+  );
+}
+
+function Status({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return <span className={cx(styles.status, ok && styles.statusOK)}>{children}</span>;
+}
+
 /** A menu for quick keyboard choice, then preview cards grouped into Automatic, Light and Dark. */
 function Appearance() {
   const theme = useApp((s) => s.theme), dark = useApp((s) => s.systemDark);
@@ -53,26 +73,29 @@ function Appearance() {
   const light = APP_THEMES.filter((t) => themeIsDark(t) === false), darkThemes = APP_THEMES.filter((t) => themeIsDark(t) === true);
   const select = (next: AppTheme) => run("store", "setTheme", next);
   const mapped = terminal?.theme ? mappedGhosttyTheme(terminal.theme, dark) : undefined;
+  const options: MenuSelectOption<AppTheme>[] = [
+    { value: "system", title: themeTitle("system") },
+    ...light.map((t) => ({ value: t, title: themeTitle(t), group: "Light" })),
+    ...darkThemes.map((t) => ({ value: t, title: themeTitle(t), group: "Dark" })),
+  ];
   return <>
-    <Section title="Color theme" footer="Applies immediately to Octo, code previews, and terminal colors. macOS System follows your Mac's light or dark appearance and uses your Ghostty configuration where supported. Neovim uses its own installed theme.">
-      <label className={styles.formRow}>
-        <span>Theme</span>
-        <select value={theme} onChange={(e) => select(e.target.value as AppTheme)}>
-          <option value="system">{themeTitle("system")}</option>
-          <optgroup label="Light">{light.map((t) => <option key={t} value={t}>{themeTitle(t)}</option>)}</optgroup>
-          <optgroup label="Dark">{darkThemes.map((t) => <option key={t} value={t}>{themeTitle(t)}</option>)}</optgroup>
-        </select>
-      </label>
-      <div className={styles.systemCard}><ThemeCard theme="system" selected={theme === "system"} select={select} /></div>
+    <Section>
+      <Row title="Color theme" detail="Applies immediately to Octo, code previews and terminal colors. Neovim keeps its own theme.">
+        <MenuSelect label="Theme" value={theme} options={options} onChange={select} />
+      </Row>
     </Section>
-    <Section title="Light"><div className={styles.themeGrid}>{light.map((t) => <ThemeCard key={t} theme={t} selected={theme === t} select={select} />)}</div></Section>
-    <Section title="Dark"><div className={styles.themeGrid}>{darkThemes.map((t) => <ThemeCard key={t} theme={t} selected={theme === t} select={select} />)}</div></Section>
-    <Section title="Terminal" footer="The terminal reads the font, size and theme from your Ghostty configuration. Other Ghostty settings do not apply.">
-      <div className={styles.formRow}><span>Font</span><span className={styles.secondary}>{terminal?.fontFamily ?? "System monospace"} · {terminal?.fontSize ?? 12} pt</span></div>
-      <div className={styles.formRow}><span>Theme</span><span className={styles.secondary}>
+    <section className={styles.gallery}>
+      <h3>Automatic</h3>
+      <div className={styles.themeGrid}><ThemeCard theme="system" selected={theme === "system"} select={select} /></div>
+      <small className={styles.formFooter}>Follows your Mac’s light or dark appearance and uses your Ghostty configuration where supported.</small>
+    </section>
+    <section className={styles.gallery}><h3>Light</h3><div className={styles.themeGrid}>{light.map((t) => <ThemeCard key={t} theme={t} selected={theme === t} select={select} />)}</div></section>
+    <section className={styles.gallery}><h3>Dark</h3><div className={styles.themeGrid}>{darkThemes.map((t) => <ThemeCard key={t} theme={t} selected={theme === t} select={select} />)}</div></section>
+    <Section title="Terminal" footer={<>The terminal reads the font, size and theme from your Ghostty configuration. Other Ghostty settings do not apply.{terminal?.diagnostics.map((line) => <span key={line} className={styles.diagnostic}>{line}</span>)}</>}>
+      <Row title="Font"><span className={styles.value}>{terminal?.fontFamily ?? "System monospace"} · {terminal?.fontSize ?? 12} pt</span></Row>
+      <Row title="Theme"><span className={styles.value}>
         {!terminal?.theme ? "Follows the app theme" : mapped ? `Ghostty theme: ${themeTitle(mapped)}` : `“${terminal.theme}” is not available; follows the app theme`}
-      </span></div>
-      {terminal?.diagnostics.map((line) => <small key={line} className={styles.secondary}>{line}</small>)}
+      </span></Row>
     </Section>
   </>;
 }
@@ -135,23 +158,30 @@ const SHORTCUT_GROUPS: [string, [string, string][]][] = [
   ["Terminal", [["New tab / close tab with confirmation", "⌘T / ⌘W"], ["Previous / next terminal tab", "⇧⌘[ / ⇧⌘]"], ["Split right / down", "⌘D / ⇧⌘D"], ["Previous / next pane, or by direction", "⌘[ / ⌘], ⌥⌘ arrows"], ["Equalize panes", "⌃⌘="], ["Zoom pane / close pane", "⇧⌘Return / ⌘W"]]],
 ];
 
-function Shortcuts() {
-  return (
-    <div className={styles.shortcuts}>
-      <h2>Keyboard first</h2>
-      <p className={styles.secondary}>⌘⇧P opens every workspace command, including project and thread management, agent choices, and draft attachments. Type to filter; use ↑ / ↓ and Return to run. Escape closes the palette.</p>
-      {SHORTCUT_GROUPS.map(([group, rows]) => (
-        <section key={group}>
-          <h3>{group}</h3>
-          <table><tbody>{rows.map(([title, keys]) => <tr key={title}><td>{title}</td><td>{keys}</td></tr>)}</tbody></table>
-        </section>
-      ))}
-      <small className={styles.secondary}>Octo reserves the listed Command shortcuts in workspace windows, including when a terminal is focused. Control, Option-only, Vim leader keys, and Escape stay with the terminal. Copy, paste, undo, and text navigation stay native. In the composer, Return sends and Shift–Return inserts a new line. ⌘Return and ⌘. act on chat only outside the terminal. Approval buttons require an explicit choice; use Tab / Shift-Tab to focus controls.</small>
-    </div>
-  );
+/** Shortcut text as keycaps: alternatives split on " / ", anything else kept as written. */
+function Keys({ keys }: { keys: string }) {
+  return <>{keys.split(" / ").map((part, i) => <span key={i}>{i > 0 && <span className={styles.keySeparator}> / </span>}<kbd>{part}</kbd></span>)}</>;
 }
 
-const NOTIFICATION_MODES: { value: NotificationMode; title: string }[] = [
+function Shortcuts() {
+  return <>
+    <Section footer="Octo reserves the listed Command shortcuts in workspace windows, including when a terminal is focused. Control, Option-only, Vim leader keys and Escape stay with the terminal; copy, paste, undo and text navigation stay native. ⌘Return and ⌘. act on chat only outside the terminal. Approval buttons require an explicit choice; use Tab and Shift-Tab to focus controls.">
+      <Row icon={<Command size={16} />} title="Command palette" detail="Every workspace command, including project and thread management, agent choices and draft attachments. Type to filter, ↑ ↓ and Return to run, Escape to close.">
+        <span className={styles.keys}><kbd>⇧⌘P</kbd></span>
+      </Row>
+    </Section>
+    {SHORTCUT_GROUPS.map(([group, rows]) => (
+      <section key={group} className={styles.formSection}>
+        <h3>{group}</h3>
+        <div className={styles.formGroup}><table className={styles.shortcuts}><tbody>{rows.map(([title, keys]) => (
+          <tr key={title}><td>{title}</td><td className={styles.keys}><Keys keys={keys} /></td></tr>
+        ))}</tbody></table></div>
+      </section>
+    ))}
+  </>;
+}
+
+const NOTIFICATION_MODES: MenuSelectOption<NotificationMode>[] = [
   { value: "background", title: "When Octo is in the background" },
   { value: "always", title: "Always" },
   { value: "off", title: "Off" },
@@ -161,13 +191,10 @@ const NOTIFICATION_MODES: { value: NotificationMode; title: string }[] = [
 function Notifications() {
   const mode = useApp((s) => s.notifications);
   return (
-    <Section title="Notifications" footer="Octo notifies when a thread finishes, fails, needs approval or asks a question, and never for the thread you are looking at. The Dock badge counts threads waiting on you.">
-      <label className={styles.formRow}>
-        <span>Notify</span>
-        <select aria-label="Notifications" value={mode} onChange={(e) => run("store", "setNotifications", e.target.value as NotificationMode)}>
-          {NOTIFICATION_MODES.map((m) => <option key={m.value} value={m.value}>{m.title}</option>)}
-        </select>
-      </label>
+    <Section title="Notifications">
+      <Row title="Notify" detail="When a thread finishes, fails, needs approval or asks a question, never for the thread you are looking at. The Dock badge counts threads waiting on you.">
+        <MenuSelect label="Notifications" value={mode} options={NOTIFICATION_MODES} onChange={(next) => run("store", "setNotifications", next)} />
+      </Row>
     </Section>
   );
 }
@@ -180,45 +207,45 @@ function Agents() {
   }));
   useEffect(() => { run("store", "refreshCodexVersion"); run("store", "refreshClaudeAuth"); }, []);
   const codex = data.descriptors.find((d) => d.id === "codex"), claude = data.descriptors.find((d) => d.id === "claude");
+  const signIn = data.checking ? "Checking…" : data.auth ? (data.auth.loggedIn ? `Signed in${data.auth.method ? ` · ${data.auth.method}` : ""}` : "Signed out") : "Status unavailable";
   return <>
     <Notifications />
     <Section title="Agent harnesses">
       {data.descriptors.map((d) => (
-        <div key={d.id} className={styles.harness}>
-          <div className={styles.formRow}><strong>{harnessTitle(d.id)}</strong><span style={{ color: d.executable ? "var(--green)" : "var(--secondary)" }}>{d.executable ? "Detected" : "Not installed"}</span></div>
-          <small className={styles.secondary}>{d.detail}</small>
-        </div>
+        <Row key={d.id} icon={<ProviderIcon harness={d.id} size={16} />} title={harnessTitle(d.id)} detail={d.detail}>
+          <Status ok={!!d.executable}>{d.executable ? "Detected" : "Not installed"}</Status>
+        </Row>
       ))}
     </Section>
-    <Section title="Codex executable">
-      <strong>{data.custom ? "Custom executable" : "Automatic · desktop app first, then PATH"}</strong>
-      <code className={styles.path}>{data.custom ?? codex?.executable ?? "Not found"}</code>
-      <small className={styles.secondary}>{data.version}</small>
-      <div className={styles.buttons}>
-        <BorderedButton disabled={data.codexRunning} onClick={() => run("store", "chooseCodexExecutable")}>Choose Executable…</BorderedButton>
-        <BorderedButton disabled={data.codexRunning || !data.custom} onClick={() => run("store", "setCodexExecutable", undefined)}>Use Automatic</BorderedButton>
+    <Section title="Codex" footer={data.codexRunning ? "Stop running Codex turns to change installations." : "The same installation supplies the model list and runs your turns. Changing it refreshes models; saved conversations remain."}>
+      <Row title={data.custom ? "Custom executable" : "Automatic"} detail={data.custom ? undefined : "The Codex desktop app first, then PATH."}>
+        <BorderedButton small disabled={data.codexRunning || !data.custom} onClick={() => run("store", "setCodexExecutable", undefined)}>Use Automatic</BorderedButton>
+        <BorderedButton small disabled={data.codexRunning} onClick={() => run("store", "chooseCodexExecutable")}>Choose…</BorderedButton>
+      </Row>
+      <div className={styles.pathRow}>
+        <code className={styles.path}>{data.custom ?? codex?.executable ?? "Not found"}</code>
+        {data.version && <small>{data.version}</small>}
       </div>
-      <small className={styles.secondary}>{data.codexRunning ? "Stop running Codex turns to change installations." : "The same installation supplies the model list and runs your turns. Changing it refreshes models; saved conversations remain."}</small>
     </Section>
-    <Section title="Claude CLI sign-in">
-      <code className={styles.path}>{claude?.executable ?? "Claude CLI not found"}</code>
-      <span style={{ color: data.auth?.loggedIn ? "var(--green)" : "var(--secondary)" }}>
-        {data.checking ? "Checking sign-in…" : data.auth ? (data.auth.loggedIn ? `Signed in${data.auth.method ? ` · ${data.auth.method}` : ""}` : "Signed out") : "Sign-in status unavailable"}
-      </span>
-      {data.authError && <small className={styles.secondary}>{data.authError}</small>}
-      <div className={styles.buttons}>
-        <BorderedButton disabled={!claude?.executable || data.claudeRunning} onClick={() => { useUI.setState({ settings: null }); run("terminal", "openCLISetup", "claudeLogin"); }}>Open CLI sign-in…</BorderedButton>
-        <BorderedButton disabled={data.checking} onClick={() => run("store", "refreshClaudeAuth")}>Refresh status</BorderedButton>
-        <BorderedButton onClick={() => run("app", "openExternal", "https://code.claude.com/docs/en/authentication")}>Authentication guide</BorderedButton>
+    <Section title="Claude" footer={<>
+      {data.claudeRunning ? "Stop Claude turns before signing in again. " : "Sign-in opens the installed Claude CLI’s browser flow; the CLI stores and refreshes its credentials. "}
+      <button type="button" className={styles.link} onClick={() => run("app", "openExternal", "https://code.claude.com/docs/en/authentication")}>Authentication guide<ArrowUpRight size={11} /></button>
+    </>}>
+      <Row title="CLI sign-in" detail={data.authError}>
+        <Status ok={!!data.auth?.loggedIn}>{signIn}</Status>
+      </Row>
+      <div className={styles.pathRow}>
+        <code className={styles.path}>{claude?.executable ?? "Claude CLI not found"}</code>
       </div>
-      <small className={styles.secondary}>{data.claudeRunning ? "Stop Claude turns before signing in again." : "Opens the installed Claude CLI’s browser sign-in flow. Choose your account there; the CLI stores and refreshes its credentials."}</small>
+      <div className={styles.rowActions}>
+        <BorderedButton small disabled={data.checking} onClick={() => run("store", "refreshClaudeAuth")}><RefreshCw size={12} />Refresh</BorderedButton>
+        <BorderedButton small disabled={!claude?.executable || data.claudeRunning} onClick={() => { useUI.setState({ settings: null }); run("terminal", "openCLISetup", "claudeLogin"); }}>Sign In with CLI…</BorderedButton>
+      </div>
     </Section>
-    <Section title="CLI-owned integrations">
-      <small className={styles.secondary}>Configure and authenticate integrations with your selected CLI, including in Octo’s terminal. Octo inherits its launch environment; shell-only variables may differ. Use the executable shown above and the same project. No credentials or MCP settings are copied into Octo.</small>
-      <small className={styles.secondary}>Missing tools, service connection failures, macOS permissions, app authorization, and unsupported forms are separate issues. Follow the owning CLI’s setup/login workflow; app approval does not repair a transport or OS permission failure.</small>
-    </Section>
-    <Section title="Local workspace">
-      <small className={styles.secondary}>Uses your installed CLI authentication and Neovim configuration. Terminal tabs survive navigation, but do not survive app exit.</small>
+    <Section title="Integrations and environment">
+      <Row title="CLI-owned integrations" detail="Configure and authenticate MCP servers and other integrations with the CLI itself, including in Octo’s terminal, using the executable shown above and the same project. Octo copies no credentials or MCP settings, and inherits its launch environment, so shell-only variables may differ." />
+      <Row title="Troubleshooting" detail="Missing tools, service connection failures, macOS permissions, app authorization and unsupported forms are separate issues. Follow the owning CLI’s setup or login workflow; app approval does not repair a transport or OS permission failure." />
+      <Row title="Local workspace" detail="Uses your installed CLI authentication and Neovim configuration. Terminal tabs survive navigation but not app exit." />
     </Section>
   </>;
 }

@@ -156,6 +156,9 @@ const MessageView = memo(function MessageView({ message: m, footer, current }: {
             {m.role === "assistant" && (
               <HoverButton aria-label="Copy original response" help="Copy original response" onClick={() => run("app", "copyText", m.text)}><Copy size={12} /></HoverButton>
             )}
+            {user && m.text && (
+              <HoverButton aria-label="Copy prompt" help="Copy prompt" onClick={() => run("app", "copyText", m.text)}><Copy size={12} /></HoverButton>
+            )}
             <time dateTime={new Date(date).toISOString()} title={new Date(date).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })}>
               {new Date(date).toLocaleString(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" })}
             </time>

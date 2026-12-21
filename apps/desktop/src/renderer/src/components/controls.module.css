@@ -67,6 +67,20 @@
 .bordered:disabled { opacity: 0.45; }
 .bordered.small { font-size: 12px; padding: 3px 8px; min-height: 22px; }
 
+/* A pop-up button: a raised field with the choice and an up/down chevron, after macOS. */
+.popupButton {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; max-width: 100%; height: 26px;
+  padding: 0 7px 0 10px; border: 0.5px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--foreground);
+  font: 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; text-align: left; cursor: default;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.popupButton:not(:disabled):hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface); }
+.popupButton:not(:disabled):active, .popupButton[aria-expanded="true"] { background: linear-gradient(var(--press), var(--press)), var(--surface); }
+.popupButton:disabled { opacity: 0.45; }
+.popupValue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popupValue.placeholder { color: var(--secondary); }
+.popupChevrons { flex: none; color: var(--secondary); }
+
 .picker { display: inline-flex; gap: 2px; padding: 3px; background: var(--field); border-radius: 999px; }
 .segment {
   border: none; background: transparent; color: var(--secondary); border-radius: 999px; min-height: 22px;

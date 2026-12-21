@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Hand } from "lucide-react";
 import { interactionValidationError, type AgentInteraction, type AgentInteractionResponse, type InteractionField, type InteractionValue } from "@octo/agents/model";
 import { call } from "../../bridge";
-import { BorderedButton, PrimaryButton } from "../controls";
+import { BorderedButton, MenuSelect, PrimaryButton } from "../controls";
 import styles from "./chat.module.css";
 
 const OTHER = "\u0000other";
@@ -60,10 +60,8 @@ export function InteractionCard({ request, threadID }: { request: AgentInteracti
               <label key={o.id}><input type="radio" name={`${request.id}:${field.id}`} disabled={submitted} checked={value === o.id} onChange={() => choose(o.id)} />{o.label}</label>
             ))}
           </div>
-        : <select aria-label={field.label} disabled={submitted} value={value} onChange={(e) => choose(e.target.value)}>
-            <option value="">Choose…</option>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>}
+        : <MenuSelect label={field.label} disabled={submitted} value={value || undefined} onChange={choose}
+            options={[...(field.required ? [] : [{ value: "", title: "No answer" }]), ...options.map((o) => ({ value: o.id, title: o.label }))]} />}
       {other.has(field.id) && textInput(field)}
       {selected?.detail && <small>{selected.detail}</small>}
     </>;
@@ -79,10 +77,9 @@ export function InteractionCard({ request, threadID }: { request: AgentInteracti
           <span className={styles.fieldLabel}>{field.label}{field.required ? " (required)" : " (optional)"}</span>
           {field.detail && <small>{field.detail}</small>}
           {field.kind === "boolean"
-            ? <select aria-label={field.label} disabled={submitted} value={values[field.id]?.kind === "boolean" ? String(values[field.id]!.value) : ""}
-                onChange={(e) => set(field.id, e.target.value ? { kind: "boolean", value: e.target.value === "true" } : undefined)}>
-                <option value="">Choose…</option><option value="true">Yes / true</option><option value="false">No / false</option>
-              </select>
+            ? <MenuSelect label={field.label} disabled={submitted} value={values[field.id]?.kind === "boolean" ? String(values[field.id]!.value) : undefined}
+                onChange={(next) => set(field.id, next ? { kind: "boolean", value: next === "true" } : undefined)}
+                options={[...(field.required ? [] : [{ value: "", title: "No answer" }]), { value: "true", title: "Yes / true" }, { value: "false", title: "No / false" }]} />
             : field.kind === "choice" ? choice(field) : textInput(field)}
         </div>
       ))}

@@ -1,7 +1,8 @@
-import type { ComponentPropsWithRef, CSSProperties, ReactNode } from "react";
+import { useState, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
 import type { HarnessID } from "@octo/core";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronsUpDown } from "lucide-react";
 import { useUI } from "../state/ui";
+import { popup, separator, type MenuSpec } from "../lib/menu";
 import { ProviderIcon } from "./ProviderIcon";
 import { HELD_HINTS } from "../lib/shortcuts";
 import styles from "./controls.module.css";
@@ -59,6 +60,41 @@ export function CapsulePicker<T extends string>({ label, value, options, onChang
         </button>
       ))}
     </div>
+  );
+}
+
+export interface MenuSelectOption<T extends string> { value: T; title: string; detail?: string; group?: string }
+
+/**
+ * A pop-up button in place of `<select>`, whose closed control Chromium draws: the choice and an
+ * up/down chevron, opening a native menu with the choice checked. Options sharing a `group` are
+ * listed under that header; `detail` becomes the item's tooltip.
+ */
+export function MenuSelect<T extends string>({ label, value, options, onChange, placeholder = "Choose…", disabled, className }: {
+  label: string; value: T | undefined; options: MenuSelectOption<T>[]; onChange: (value: T) => void; placeholder?: string; disabled?: boolean; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value);
+  const show = (anchor: Element) => {
+    const items: MenuSpec[] = [];
+    let group: string | undefined;
+    for (const option of options) {
+      if (option.group !== group) {
+        if (items.length) items.push(separator);
+        if (option.group) items.push({ type: "header", label: option.group });
+        group = option.group;
+      }
+      items.push({ label: option.title, checked: option.value === value, toolTip: option.detail, action: () => { if (option.value !== value) onChange(option.value); } });
+    }
+    setOpen(true);
+    void popup(items, anchor).finally(() => setOpen(false));
+  };
+  return (
+    <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`${label}: ${current?.title ?? placeholder}`} title={current?.detail}
+      disabled={disabled} className={cx(styles.popupButton, className)} onClick={(e) => show(e.currentTarget)}>
+      <span className={cx(styles.popupValue, !current && styles.placeholder)}>{current?.title ?? placeholder}</span>
+      <ChevronsUpDown size={12} strokeWidth={2.25} className={styles.popupChevrons} />
+    </button>
   );
 }
 

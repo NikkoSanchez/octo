@@ -93,10 +93,10 @@
 }
 
 /* The arc spinner: the head's length breathes while its rotation eases, never stopping outright. */
-.arc { flex: none; display: block; overflow: visible; --arc-color: var(--accent); animation: arc-turn 1.5s cubic-bezier(0.55, 0.2, 0.45, 0.8) infinite; }
+.arc { flex: none; display: block; overflow: visible; --arc-color: var(--accent); animation: arc-turn 2.4s cubic-bezier(0.55, 0.2, 0.45, 0.8) infinite; }
 .arc circle { fill: none; stroke: var(--arc-color); }
 .arcTrack { opacity: 0.16; }
-.arcHead { stroke-linecap: round; stroke-dasharray: 3 100; animation: arc-breathe 1.5s ease-in-out infinite; }
+.arcHead { stroke-linecap: round; stroke-dasharray: 3 100; animation: arc-breathe 2.4s ease-in-out infinite; }
 @keyframes arc-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 @keyframes arc-breathe {
   0% { stroke-dasharray: 3 100; stroke-dashoffset: 0; }

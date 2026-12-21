@@ -18,6 +18,7 @@
 }
 .corner:hover { color: var(--foreground); }
 .corner.active { color: var(--accent); }
+.corner.active:hover { color: color-mix(in srgb, var(--accent) 65%, var(--foreground)); }
 .corner:active { opacity: 0.7; }
 .corner:focus-visible { outline: none; color: var(--accent); }
 

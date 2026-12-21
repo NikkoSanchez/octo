@@ -11,6 +11,8 @@ interface Mark { id: string; top: number; height: number; edits: boolean; failed
 const MIN_TURNS = 3;
 /** A prompt counts as passed once it is this far above the top edge. */
 const PASSED = 12;
+/** Hovering a rail mark previews its prompt after this long (the native tooltip waits about two seconds). */
+const PREVIEW_DELAY = 500;
 
 /**
  * Long-thread navigation over the transcript: the current turn's prompt pinned at the top once it
@@ -82,6 +84,17 @@ export function TranscriptNav({ scroller, content, messages, release }: {
     reveal(marks[index]);
   }, [marks, current, currentIndex, top, reveal]);
 
+  const [preview, setPreview] = useState<{ index: number; top: number }>();
+  const previewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hover = (index: number, target: HTMLElement) => {
+    clearTimeout(previewTimer.current);
+    // Once a preview shows, moving to another mark updates it at once.
+    if (preview) { setPreview({ index, top: target.offsetTop }); return; }
+    previewTimer.current = setTimeout(() => setPreview({ index, top: target.offsetTop }), PREVIEW_DELAY);
+  };
+  const leave = () => { clearTimeout(previewTimer.current); setPreview(undefined); };
+  useEffect(() => () => clearTimeout(previewTimer.current), []);
+
   const promptStep = useUI((s) => s.promptStep);
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -103,9 +116,19 @@ export function TranscriptNav({ scroller, content, messages, release }: {
         <span className={styles.railView} style={{ top: `${(extent.scrollTop / extent.scrollHeight) * 100}%`, height: `${scale * 100}%` }} />
         {marks.map((mark, index) => (
           <button key={mark.id} type="button" className={cx(styles.railMark, mark.edits && styles.railEdit, mark.failed && styles.railFailed, index === currentIndex && styles.railCurrent)}
-            style={{ top: `${(mark.top / extent.scrollHeight) * 100}%` }} title={`${mark.prompt}${mark.failed ? " · failed" : mark.edits ? " · edited files" : ""}`}
-            aria-label={`Prompt ${index + 1}: ${mark.prompt}`} onClick={() => reveal(mark)} />
+            style={{ top: `${(mark.top / extent.scrollHeight) * 100}%` }}
+            aria-label={`Prompt ${index + 1}: ${mark.prompt}`} onClick={() => { leave(); reveal(mark); }}
+            onPointerEnter={(e) => hover(index, e.currentTarget)} onPointerLeave={leave} onFocus={(e) => hover(index, e.currentTarget)} onBlur={leave} />
         ))}
+        {preview && marks[preview.index] && (
+          <div className={styles.railPreview} style={{ top: preview.top }} aria-hidden="true">
+            <span className={styles.railPreviewIndex}>{preview.index + 1}</span>
+            <span className={styles.railPreviewText}>{marks[preview.index].prompt}</span>
+            {(marks[preview.index].failed || marks[preview.index].edits) && (
+              <span className={cx(styles.railPreviewTag, marks[preview.index].failed ? styles.removed : styles.added)}>{marks[preview.index].failed ? "failed" : "edited files"}</span>
+            )}
+          </div>
+        )}
       </nav>
     </>
   );

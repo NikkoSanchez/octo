@@ -44,7 +44,6 @@ export function ProjectActions({ floating }: { floating: boolean }) {
   const target = targets.find((t) => t.id === info.openTarget) ?? targets[0] ?? preferredTarget(info.openTarget);
   const open = (chosen: AvailableTarget) => {
     run("store", "setOpenTarget", chosen.id);
-    useUI.setState({ projectActions: false });
     run("app", "openTarget", chosen.id, { projectID, checkout: root });
   };
   const branch = review?.branch ?? "";
@@ -72,7 +71,7 @@ export function ProjectActions({ floating }: { floating: boolean }) {
         <GitBranchIcon size={15} /><span>{branch || "No branch"}</span><ChevronDown size={11} strokeWidth={2.5} className={styles.trailing} />
       </HoverButton>
       <HoverButton className={styles.row} help="Show changes in the review panel" aria-label="Show changes"
-        onClick={() => { useUI.setState({ projectActions: false }); showPanel({ type: "showChanges" }); }}>
+        onClick={() => showPanel({ type: "showChanges" })}>
         <ChangesIcon size={14} /><span>Changes</span>
         <span className={styles.trailing}>
           {stat ? <><b className={styles.added}>+{stat.additions}</b> <b className={styles.removed}>−{stat.deletions}</b></>

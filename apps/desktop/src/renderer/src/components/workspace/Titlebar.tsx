@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { MessageSquare, PanelLeft, PanelRight, Search, SquareTerminal } from "lucide-react";
 import { harnessTitle } from "@octo/core";
 import { checkoutRoot, selectedProject, selectedThread, useApp } from "../../state/app";
@@ -7,8 +6,6 @@ import { useReview } from "../../state/review";
 import { openTerminal, toggleReview } from "../../lib/workspace";
 import { CornerButton, ShortcutHint, ToolbarButton } from "../controls";
 import { GitBranchIcon } from "../icons";
-import { Popover } from "../Popover";
-import { ProjectActions } from "../project/ProjectActions";
 import styles from "./workspace.module.css";
 
 /** The titlebar row (32 pt) and its 8 pt margins. */
@@ -30,7 +27,6 @@ export function Titlebar({ showSidebarToggle, projectActionsFloat }: { showSideb
   const showingTerminal = useUI((s) => s.showingTerminal), showingReview = useUI((s) => s.showingReview);
   const projectActions = useUI((s) => s.projectActions);
   const branch = useReview((s) => info.root ? s.checkouts[info.root]?.branch : undefined);
-  const actionsButton = useRef<HTMLButtonElement>(null);
   const projectChat = !!info.projectID && !info.chats;
   const terminal = projectChat && showingTerminal;
   const actionsAvailable = projectChat && !showingReview && !showingTerminal;
@@ -59,19 +55,14 @@ export function Titlebar({ showSidebarToggle, projectActionsFloat }: { showSideb
             ? <ToolbarButton aria-label="Back to thread" help="Back to thread (⌘J)" onClick={() => useUI.getState().focusComposer()}><MessageSquare size={15} /><ShortcutHint command="terminal" /></ToolbarButton>
             : <ToolbarButton aria-label="Terminal" help="Terminal (⌘J)" onClick={() => { if (info.projectID) openTerminal(info.projectID); }}><SquareTerminal size={15} /><ShortcutHint command="terminal" placement="leading" /></ToolbarButton>}
           {actionsAvailable && !projectActionsFloat && (
-            <ToolbarButton ref={actionsButton} aria-label="Project actions" help="Open in, branches and changes" active={projectActions}
-              onClick={() => useUI.setState({ projectActions: !projectActions })}><GitBranchIcon size={15} /></ToolbarButton>
+            <ToolbarButton aria-label="Project actions" aria-pressed={projectActions} help={projectActions ? "Hide open in, branches and changes" : "Show open in, branches and changes"}
+              active={projectActions} onClick={() => useUI.getState().toggleProjectActions()}><GitBranchIcon size={15} /></ToolbarButton>
           )}
           {!terminal && (
             <ToolbarButton aria-label={showingReview ? "Hide review panel" : "Show review panel"} help={showingReview ? "Hide review panel (⌥⌘B)" : "Show review panel (⌥⌘B)"}
               active={showingReview} onClick={toggleReview}><PanelRight size={15} /><ShortcutHint command="review" /></ToolbarButton>
           )}
         </div>
-      )}
-      {projectActions && actionsAvailable && !projectActionsFloat && (
-        <Popover anchor={actionsButton} label="Project actions" close={() => useUI.setState({ projectActions: false })}>
-          <ProjectActions floating={false} />
-        </Popover>
       )}
     </header>
   );

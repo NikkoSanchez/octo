@@ -8,6 +8,7 @@ export type SettingsTab = "appearance" | "keyboard" | "agents";
 
 const SIDEBAR_KEY = "octo.sidebarWidth";
 const STEPS_KEY = "octo.hideSuccessfulSteps";
+const PROJECT_ACTIONS_KEY = "octo.projectActions";
 const storedWidth = Number(localStorage.getItem(SIDEBAR_KEY));
 
 export const SIDEBAR_MIN = 240, SIDEBAR_MAX = 320;
@@ -24,7 +25,7 @@ interface UIState {
   palette: PaletteMode | null;
   settings: SettingsTab | null;
   usageDashboard: boolean;
-  /** The project actions popover from the titlebar capsule, when the card does not float. */
+  /** The project actions card stays docked under the titlebar capsule, when there isn't room for it to float by itself. */
   projectActions: boolean;
   /** A renderer-side failure, shown in the same alert as the store's. */
   error: string | null;
@@ -65,6 +66,7 @@ interface UIState {
   openOverlay(name: string): void;
   closeOverlay(name: string): void;
   setHideSuccessfulSteps(hide: boolean): void;
+  toggleProjectActions(): void;
 }
 
 export const useUI = create<UIState>((set) => ({
@@ -76,7 +78,7 @@ export const useUI = create<UIState>((set) => ({
   palette: null,
   settings: null,
   usageDashboard: false,
-  projectActions: false,
+  projectActions: localStorage.getItem(PROJECT_ACTIONS_KEY) === "true",
   error: null,
   drafts: {},
   composerFocus: 0,
@@ -112,6 +114,7 @@ export const useUI = create<UIState>((set) => ({
   },
   openOverlay: (name) => set((s) => (s.overlays.includes(name) ? s : { overlays: [...s.overlays, name] })),
   closeOverlay: (name) => set((s) => ({ overlays: s.overlays.filter((o) => o !== name) })),
+  toggleProjectActions: () => set((s) => { localStorage.setItem(PROJECT_ACTIONS_KEY, String(!s.projectActions)); return { projectActions: !s.projectActions }; }),
   setHideSuccessfulSteps: (hide) => { localStorage.setItem(STEPS_KEY, String(hide)); set({ hideSuccessfulSteps: hide }); },
 }));
 

@@ -33,7 +33,7 @@ export function Workspace() {
   const width = useWindowWidth();
   const ui = useUI(useShallow((s) => ({
     sidebarOpen: s.sidebarOpen, compactSidebarOpen: s.compactSidebarOpen, sidebarWidth: s.sidebarWidth,
-    showingReview: s.showingReview, showingTerminal: s.showingTerminal,
+    showingReview: s.showingReview, showingTerminal: s.showingTerminal, projectActions: s.projectActions,
   })));
   const project = useProject((p) => p && { id: p.id, chats: p.isChatCollection });
   const canSave = useApp((s) => s.canSave);
@@ -48,9 +48,12 @@ export function Workspace() {
   const titlebarSpansDetail = !project || terminal || singleReview;
   const actionsAvailable = projectChat && !ui.showingReview && !ui.showingTerminal;
   const actionsFloat = (layout.detailWidth - CHAT_WIDTH) / 2 >= CARD_WIDTH + 32;
+  // Wide windows always show the card beside the chat. Otherwise the capsule toggles it, and while it
+  // shows the chat column makes room for it rather than sitting underneath.
+  const actionsShown = actionsAvailable && (actionsFloat || ui.projectActions);
+  const chatReserve = actionsShown && !actionsFloat ? CARD_WIDTH + 32 : 0;
 
   useEffect(() => { useUI.setState({ compactSidebarOpen: false }); }, [layout.compact]);
-  useEffect(() => { if (!actionsAvailable || actionsFloat) useUI.setState({ projectActions: false }); }, [actionsAvailable, actionsFloat, project?.id]);
 
   return (
     <div className={styles.workspace} data-testid="workspace">
@@ -59,14 +62,14 @@ export function Workspace() {
         <div className={styles.content} style={{ top: titlebarSpansDetail ? TITLEBAR_HEIGHT : 0 }}>
           <div className={styles.surface} inert={terminal} aria-hidden={terminal} style={{ visibility: terminal ? "hidden" : undefined }}>
             {project
-              ? <ThreadColumns detailWidth={layout.detailWidth} reviewVisible={projectChat && ui.showingReview && !ui.showingTerminal} single={singleReview}
+              ? <ThreadColumns chatReserve={chatReserve} detailWidth={layout.detailWidth} reviewVisible={projectChat && ui.showingReview && !ui.showingTerminal} single={singleReview}
                   titlebar={!titlebarSpansDetail && <Titlebar showSidebarToggle={!layout.sidebarVisible} projectActionsFloat={actionsFloat} />}
                   chatVisible={!terminal && !singleReview && !layout.overlayVisible && !covered} />
               : <EmptyState icon={<FolderPlus size={36} strokeWidth={1.4} />} title="A home for your projects"
                   description="Add a Git repository to start an agent thread, review changes, or open your terminal.">
                   <PrimaryButton onClick={() => run("store", "chooseProject")}>Add Project…</PrimaryButton>
                 </EmptyState>}
-            {actionsAvailable && actionsFloat && (
+            {actionsShown && (
               // Below the chat column's titlebar, so it never covers the toolbar capsule.
               <div className={styles.floatingActions} style={{ top: (titlebarSpansDetail ? 0 : TITLEBAR_HEIGHT) + 16 }}>
                 <ProjectActions floating />
@@ -106,8 +109,8 @@ function SidebarResizer({ width }: { width: number }) {
  * The chat column beside the review card (300 pt chat minimum,
  * 430 pt card minimum, 42% initial share). Narrower than both, the card covers the chat.
  */
-function ThreadColumns({ detailWidth, reviewVisible, single, titlebar, chatVisible }: {
-  detailWidth: number; reviewVisible: boolean; single: boolean; titlebar: React.ReactNode; chatVisible: boolean;
+function ThreadColumns({ chatReserve, detailWidth, reviewVisible, single, titlebar, chatVisible }: {
+  chatReserve: number; detailWidth: number; reviewVisible: boolean; single: boolean; titlebar: React.ReactNode; chatVisible: boolean;
 }) {
   const projectChat = useProject((p) => !!p && !p.isChatCollection);
   const covered = useCovered();
@@ -125,7 +128,7 @@ function ThreadColumns({ detailWidth, reviewVisible, single, titlebar, chatVisib
   return (
     <div className={styles.columns}>
       <div className={styles.chatColumn} inert={single && reviewVisible} aria-hidden={single && reviewVisible}
-        style={{ width: split ? chatWidth : "100%", visibility: single && reviewVisible ? "hidden" : undefined }}>
+        style={{ width: split ? chatWidth : "100%", visibility: single && reviewVisible ? "hidden" : undefined, "--chat-reserve": `${chatReserve}px` } as React.CSSProperties}>
         {titlebar}
         <ChatPane visible={chatVisible} />
       </div>

@@ -67,7 +67,7 @@ The composer's **+** opens the main-process file picker, and files dropped on th
 
 One command registry (`lib/commands.ts`) supplies the palette, the menu bar, key routing and ⌘-hold hints. Capture-phase routing reserves app commands on key-down and on the matching key-up; while a sheet or popover has the keyboard, keys stay with it. A panel and the terminal can share a key; the visible surface's command wins, and main forwards keys from native browser pages by the same rule. Sheets are modal `<dialog>`s and popovers are stack-aware, so a popover opened from another (the branch picker) doesn't close its parent. Both count as overlays, which hides native browser views.
 
-When review and terminal are closed, the project actions card floats in the chat's trailing margin only when a 260-point card plus spacing fits beside the 840-point chat column; otherwise it opens as a popover from the titlebar capsule. Git reads remain in main and refresh on selection, checkout events, focus and agent completion.
+When review and terminal are closed, the project actions card floats in the chat's trailing margin when a 260-point card plus spacing fits beside the 840-point chat column. Otherwise the capsule's Project actions toggles the same card, docked under the capsule; the choice persists in local storage, and while it shows, the chat column (`--chat-reserve`) keeps that much space clear on its trailing side. Git reads remain in main and refresh on selection, checkout events, focus and agent completion.
 
 ## Background work
 

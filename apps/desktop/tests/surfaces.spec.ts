@@ -290,7 +290,14 @@ test("project actions, theme gallery and usage remain available after hiding the
     await expect.poll(() => execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" }).trim()).toBe("fixture-branch");
     // The picker closes once the checkout refresh finishes; until then Escape would close it instead of Project actions.
     await expect(page.getByRole("dialog", { name: "Switch branch", exact: true })).toHaveCount(0);
-    await page.keyboard.press("Escape"); await page.keyboard.press(`${modifier}+2`);
+    // Toggled on, the card stays docked under the capsule and the chat column keeps clear of it.
+    await page.getByRole("textbox", { name: "Message", exact: true }).click();
+    const docked = page.getByTestId("project-card");
+    await expect(docked).toBeVisible();
+    const dockedBox = await docked.boundingBox(), composerBox = await page.getByRole("textbox", { name: "Message", exact: true }).boundingBox();
+    expect(composerBox!.x + composerBox!.width).toBeLessThanOrEqual(dockedBox!.x);
+    await page.screenshot({ path: test.info().outputPath("octo-docked-project-card.png") });
+    await page.keyboard.press(`${modifier}+2`);
     await chooseMenuItem(app, "Stash Changes…");
     await page.getByRole("button", { name: "More Git actions", exact: true }).click();
     await page.getByRole("textbox", { name: "Stash name", exact: true }).fill("Fixture stash");

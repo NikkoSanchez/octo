@@ -74,7 +74,7 @@ export function closePanelTab(tab: PanelTab): void {
 }
 
 export function toggleReview(): void {
-  useUI.setState((s) => ({ showingTerminal: false, showingReview: !s.showingReview, projectActions: false }));
+  useUI.setState((s) => ({ showingTerminal: false, showingReview: !s.showingReview }));
 }
 
 /** The review card covers the chat below this detail width. */

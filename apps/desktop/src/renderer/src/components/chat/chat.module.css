@@ -1,5 +1,10 @@
 /* The conversation column: at most 840 px wide, centred in the space beside the cards. */
-.chat { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; max-width: 840px; margin: 0 auto; }
+.chat {
+  --chat-width: min(840px, calc(100% - var(--chat-reserve, 0px)));
+  position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; width: var(--chat-width);
+  /* Centred, unless a docked card on the right needs the space: then it keeps that much clear. */
+  margin-left: auto; margin-right: max(calc((100% - var(--chat-width)) / 2), var(--chat-reserve, 0px));
+}
 .spacer { flex: 1; }
 
 .transcriptFrame { position: relative; flex: 1; min-height: 0; }
@@ -378,3 +383,12 @@
 .welcomeAgent::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--subtle, var(--secondary)); }
 .welcomeAgent[data-ready="true"]::before { background: var(--green); }
 .welcomeAgent:hover { background: linear-gradient(var(--hover), var(--hover)), var(--field); }
+.railPreview {
+  position: absolute; right: 18px; z-index: 3; display: flex; align-items: center; gap: 7px; width: max-content; max-width: 320px;
+  padding: 5px 10px; border-radius: 8px; font-size: 12px; color: var(--foreground); pointer-events: none; transform: translateY(-50%);
+  background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 2px 8px var(--card-shadow), inset 0 0 0 1px var(--control-border);
+}
+.railPreviewIndex { flex: none; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.railPreviewText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.railPreviewTag { flex: none; font-size: 11px; }

@@ -21,9 +21,9 @@ export function HoverButton({ padded = true, selected = false, chevron = false, 
   );
 }
 
-/** A control in a card's top corner, concentric with its curve. */
-export function CornerButton({ className, help, children, ...props }: ButtonProps) {
-  return <button type="button" title={help} {...props} className={cx(styles.corner, className)}>{children}</button>;
+/** A bare glyph in a card's top corner; `active` draws it in the accent, as for an open panel. */
+export function CornerButton({ active = false, className, help, children, ...props }: ButtonProps & { active?: boolean }) {
+  return <button type="button" title={help} {...props} className={cx(styles.corner, active && styles.active, className)}>{children}</button>;
 }
 
 /** A 32×28 capsule in a toolbar or control row; `active` draws the glyph in the accent. */

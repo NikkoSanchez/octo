@@ -3,9 +3,9 @@
 
 /* The traffic-light row and the search field share one bar at the top of the card. */
 .topBar { flex: none; }
-.chromeRow { display: flex; justify-content: flex-end; height: 32px; padding: 4px 4px 0; -webkit-app-region: drag; }
-/* 4 px from the card's top and trailing edges with a 12 px radius: concentric with the card's 16 px corner. */
-.chromeRow button { -webkit-app-region: no-drag; border-radius: 12px; }
+/* Trailing padding matches the search field's 12 px inset. */
+.chromeRow { display: flex; justify-content: flex-end; height: 32px; padding: 4px 12px 0; -webkit-app-region: drag; }
+.chromeRow button { -webkit-app-region: no-drag; }
 
 .searchField {
   position: relative; display: flex; align-items: center; gap: 7px; min-height: 34px; margin: 2px 12px 6px; padding: 0 12px;

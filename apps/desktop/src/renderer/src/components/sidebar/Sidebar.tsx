@@ -130,7 +130,7 @@ export function Sidebar() {
         {/* The traffic lights sit in this row's leading space. */}
         <div className={styles.topBar}>
           <div className={styles.chromeRow}>
-            <CornerButton aria-label="Hide sidebar" help="Hide sidebar (⌘B)" onClick={toggleSidebar}><PanelLeft size={15} /><ShortcutHint command="sidebar" /></CornerButton>
+            <CornerButton active aria-label="Hide sidebar" help="Hide sidebar (⌘B)" onClick={toggleSidebar}><PanelLeft size={15} /><ShortcutHint command="sidebar" /></CornerButton>
           </div>
           <div className={cx(styles.searchField, searching && styles.searching)} onClick={() => { if (!searching) beginSearch(); }}
             title={searching ? undefined : "Search all chats (⌘K)"}>
